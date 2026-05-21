@@ -5,31 +5,39 @@ import { pointInPolygon, getPolygonCenter, convexHull, calculatePolygonArea } fr
  * Login or create user by username only.
  * Returns the user object.
  */
-export async function loginOrCreate(username) {
+export async function checkUserExists(username) {
+  const { data } = await supabase
+    .from('users')
+    .select('id')
+    .eq('username', username.trim())
+    .maybeSingle()
+  return !!data
+}
+
+export async function registerUser(username, gender, pin) {
   const trimmed = username.trim()
   if (!trimmed) throw new Error('Username nuk mund të jetë bosh.')
+  const color = generateColor(trimmed)
+  const { data, error } = await supabase
+    .from('users')
+    .insert({ username: trimmed, color, gender, pin })
+    .select()
+    .single()
+  if (error) throw error
+  return data
+}
 
-  // Try to find existing user
-  const { data: existing, error: fetchErr } = await supabase
+export async function loginUser(username, pin) {
+  const trimmed = username.trim()
+  const { data, error } = await supabase
     .from('users')
     .select('*')
     .eq('username', trimmed)
     .maybeSingle()
-
-  if (fetchErr) throw fetchErr
-
-  if (existing) return existing
-
-  // Create new user with unique color
-  const color = generateColor(trimmed)
-  const { data: created, error: createErr } = await supabase
-    .from('users')
-    .insert({ username: trimmed, color })
-    .select()
-    .single()
-
-  if (createErr) throw createErr
-  return created
+  if (error) throw error
+  if (!data) throw new Error('Ky username nuk ekziston.')
+  if (data.pin !== pin) throw new Error('PIN i gabuar.')
+  return data
 }
 
 /**
@@ -75,11 +83,15 @@ export async function saveZone({ userId, points, color }) {
 export async function loadAllZones() {
   const { data, error } = await supabase
     .from('zones')
-    .select('*, users(username)')
+    .select('*, users(username, gender)')
     .order('created_at', { ascending: false })
 
   if (error) throw error
-  return (data || []).map((z) => ({ ...z, username: z.users?.username || '' }))
+  return (data || []).map((z) => ({
+    ...z,
+    username: z.users?.username || '',
+    gender: z.users?.gender || 'male',
+  }))
 }
 
 /**
