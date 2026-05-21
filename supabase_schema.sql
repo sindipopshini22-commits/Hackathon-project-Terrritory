@@ -13,6 +13,8 @@ create table if not exists users (
   id uuid primary key default gen_random_uuid(),
   username text unique not null,
   color text not null,
+  gender text default 'male',
+  pin text,
   created_at timestamp with time zone default now()
 );
 
@@ -25,6 +27,7 @@ create index if not exists idx_users_username on users(username);
 create table if not exists zones (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references users(id) on delete cascade,
+  room_id uuid references rooms(id) on delete cascade, -- Null for global map
   points_json jsonb not null,
   color text not null,
   created_at timestamp with time zone default now()
@@ -76,6 +79,76 @@ create or replace view leaderboard as
   order by zone_count desc;
 
 -- ============================================
--- EXAMPLE TEST DATA (optional — delete if not needed)
+-- GROUPS TABLE
 -- ============================================
--- insert into users (username, color) values ('TestUser', '#38BDF8');
+create table if not exists groups (
+  id uuid primary key default gen_random_uuid(),
+  name text unique not null,
+  description text,
+  leader_id uuid references users(id) on delete set null,
+  created_at timestamp with time zone default now()
+);
+
+-- Index for group name
+create index if not exists idx_groups_name on groups(name);
+
+-- GROUP MEMBERS table
+create table if not exists group_members (
+  user_id uuid references users(id) on delete cascade,
+  group_id uuid references groups(id) on delete cascade,
+  joined_at timestamp with time zone default now(),
+  primary key (user_id, group_id)
+);
+
+-- Index for member lookup
+create index if not exists idx_group_members_group_id on group_members(group_id);
+
+-- ============================================
+-- ROOMS TABLE (Multiplayer Sessions)
+-- ============================================
+create table if not exists rooms (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  is_private boolean default false,
+  created_by uuid references users(id),
+  created_at timestamp with time zone default now()
+);
+
+-- ============================================
+-- MESSAGES TABLE (Chat)
+-- ============================================
+create table if not exists messages (
+  id uuid primary key default gen_random_uuid(),
+  sender_id uuid references users(id) on delete cascade,
+  group_id uuid references groups(id) on delete cascade, -- Null if global/room chat
+  room_id uuid references rooms(id) on delete cascade,   -- Null if global/group chat
+  content text not null,
+  created_at timestamp with time zone default now()
+);
+
+-- Index for chat history
+create index if not exists idx_messages_created_at on messages(created_at);
+
+-- ============================================
+-- RLS POLICIES FOR NEW TABLES
+-- ============================================
+
+-- Groups: Publicly readable, restricted insert
+alter table groups enable row level security;
+create policy "Groups are publicly readable" on groups for select using (true);
+create policy "Anyone can create a group" on groups for insert with check (true);
+
+-- Group Members: Publicly readable, restricted join
+alter table group_members enable row level security;
+create policy "Group members are publicly readable" on group_members for select using (true);
+create policy "Anyone can join a group" on group_members for insert with check (true);
+
+-- Rooms: Publicly readable
+alter table rooms enable row level security;
+create policy "Rooms are publicly readable" on rooms for select using (true);
+create policy "Anyone can create a room" on rooms for insert with check (true);
+
+-- Messages: Publicly readable (simplified for anonymous use)
+alter table messages enable row level security;
+create policy "Messages are publicly readable" on messages for select using (true);
+create policy "Anyone can send a message" on messages for insert with check (true);

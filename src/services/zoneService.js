@@ -77,14 +77,20 @@ export async function loginUser(username, pin) {
  *
  * Zone is ALWAYS created at the end, even if merging/clipping partially fails.
  */
-export async function saveZone({ userId, points, color }) {
+export async function saveZone({ userId, roomId, points, color }) {
   const hullPoints = convexHull(points)
   let newZonePoly = toTurfPoly(hullPoints)
   if (!newZonePoly) throw new Error('Zona është shumë e vogël.')
 
-  // Load all existing zones
-  const { data: existingZones, error: fetchError } = await supabase
-    .from('zones').select('*')
+  // Load all existing zones in the current room/global scope.
+  let existingQuery = supabase.from('zones').select('*')
+  if (roomId) {
+    existingQuery = existingQuery.eq('room_id', roomId)
+  } else {
+    existingQuery = existingQuery.is('room_id', null)
+  }
+
+  const { data: existingZones, error: fetchError } = await existingQuery
   if (fetchError) throw fetchError
 
   const ownZonesToDelete = []
@@ -120,7 +126,7 @@ export async function saveZone({ userId, points, color }) {
 
       if (clipped) {
         for (const pts of fromTurfFeature(clipped)) {
-          await supabase.from('zones').insert({ user_id: oldZone.user_id, points_json: pts, color: oldZone.color })
+          await supabase.from('zones').insert({ user_id: oldZone.user_id, room_id: roomId, points_json: pts, color: oldZone.color })
         }
       }
     }
@@ -143,7 +149,7 @@ export async function saveZone({ userId, points, color }) {
   let firstZone = null
   for (const pts of piecesToInsert) {
     const { data, error } = await supabase
-      .from('zones').insert({ user_id: userId, points_json: pts, color }).select().single()
+      .from('zones').insert({ user_id: userId, room_id: roomId, points_json: pts, color }).select().single()
     if (!error && !firstZone) firstZone = data
   }
 
@@ -199,11 +205,19 @@ export async function migrateAllZones() {
 /**
  * Load all zones (for map display).
  */
-export async function loadAllZones() {
-  const { data, error } = await supabase
+export async function loadAllZones(roomId) {
+  let query = supabase
     .from('zones')
     .select('*, users(username, gender)')
     .order('created_at', { ascending: false })
+
+  if (roomId) {
+    query = query.eq('room_id', roomId)
+  } else {
+    query = query.is('room_id', null)
+  }
+
+  const { data, error } = await query
 
   if (error) throw error
   return (data || []).map((z) => ({
@@ -216,10 +230,18 @@ export async function loadAllZones() {
 /**
  * Load leaderboard: users with zone counts.
  */
-export async function loadLeaderboard() {
-  const { data, error } = await supabase
+export async function loadLeaderboard(roomId) {
+  let query = supabase
     .from('zones')
     .select('user_id, color, points_json, users(username, color)')
+
+  if (roomId) {
+    query = query.eq('room_id', roomId)
+  } else {
+    query = query.is('room_id', null)
+  }
+
+  const { data, error } = await query
 
   if (error) throw error
 
