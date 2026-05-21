@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react'
+import React, { useState, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { checkUserExists, registerUser, loginUser } from '../services/zoneService.js'
 
@@ -85,17 +85,36 @@ const p = {
 // Main LoginPage
 export default function LoginPage() {
   const navigate = useNavigate()
-  const [step, setStep] = useState('username') // 'username' | 'login' | 'register'
+  const [step, setStep] = useState('username')
   const [username, setUsername] = useState('')
   const [gender, setGender] = useState('male')
   const [pin, setPin] = useState(['', '', '', ''])
   const [pinConfirm, setPinConfirm] = useState(['', '', '', ''])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  // 'idle' | 'checking' | 'available' | 'taken'
+  const [availability, setAvailability] = useState('idle')
+  const debounceRef = useRef(null)
+
+  useEffect(() => {
+    const trimmed = username.trim()
+    if (trimmed.length < 2) { setAvailability('idle'); return }
+    setAvailability('checking')
+    clearTimeout(debounceRef.current)
+    debounceRef.current = setTimeout(async () => {
+      try {
+        const exists = await checkUserExists(trimmed)
+        setAvailability(exists ? 'taken' : 'available')
+      } catch {
+        setAvailability('idle')
+      }
+    }, 500)
+    return () => clearTimeout(debounceRef.current)
+  }, [username])
 
   async function handleCheckUsername() {
     const trimmed = username.trim()
-    if (!trimmed) { setError('Shkruaj një username.'); return }
+    if (trimmed.length < 3) { setError('Username duhet të ketë të paktën 3 karaktere.'); return }
     setLoading(true)
     setError('')
     try {
@@ -177,7 +196,12 @@ export default function LoginPage() {
               <p style={s.stepSub}>Shkruaj username-in tënd</p>
               <div style={s.field}>
                 <label style={s.label}>USERNAME</label>
-                <div style={s.inputWrap}>
+                <div style={{
+                  ...s.inputWrap,
+                  borderColor: availability === 'taken' ? 'rgba(239,68,68,0.5)'
+                    : availability === 'available' ? 'rgba(34,197,94,0.5)'
+                    : 'rgba(255,255,255,0.08)',
+                }}>
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#475569" strokeWidth="2" style={{ flexShrink: 0 }}>
                     <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
                     <circle cx="12" cy="7" r="4"/>
@@ -185,7 +209,7 @@ export default function LoginPage() {
                   <input
                     style={s.input}
                     type="text"
-                    placeholder="emri yt..."
+                    placeholder="min. 3 karaktere..."
                     value={username}
                     onChange={(e) => { setUsername(e.target.value); setError('') }}
                     onKeyDown={(e) => e.key === 'Enter' && handleCheckUsername()}
@@ -194,10 +218,37 @@ export default function LoginPage() {
                     autoCapitalize="off"
                     autoFocus
                   />
+                  {availability === 'checking' && <span style={s.availSpinner} />}
+                  {availability === 'available' && <span style={{ fontSize: '18px' }}>✅</span>}
+                  {availability === 'taken' && <span style={{ fontSize: '18px' }}>❌</span>}
                 </div>
+
+                {/* Availability message */}
+                {availability === 'taken' && (
+                  <div style={s.availMsg}>
+                    <span style={{ color: '#EF4444', fontWeight: 700 }}>"{username.trim()}"</span> është i zënë — zgjidh një tjetër.
+                  </div>
+                )}
+                {availability === 'available' && username.trim().length >= 3 && (
+                  <div style={{ ...s.availMsg, color: '#22C55E' }}>
+                    ✓ Username i disponueshëm!
+                  </div>
+                )}
+                {username.trim().length > 0 && username.trim().length < 3 && (
+                  <div style={s.availMsg}>
+                    Duhen të paktën 3 karaktere.
+                  </div>
+                )}
               </div>
               {error && <div style={s.error}>{error}</div>}
-              <button onClick={handleCheckUsername} disabled={loading} style={s.btn}>
+              <button
+                onClick={handleCheckUsername}
+                disabled={loading || availability === 'taken' || username.trim().length < 3}
+                style={{
+                  ...s.btn,
+                  opacity: (loading || availability === 'taken' || username.trim().length < 3) ? 0.45 : 1,
+                }}
+              >
                 {loading ? <span style={s.spinner} /> : <>Vazhdo <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M5 12h14M12 5l7 7-7 7"/></svg></>}
               </button>
             </div>
@@ -407,5 +458,15 @@ const s = {
     display: 'inline-block', width: '20px', height: '20px',
     border: '2.5px solid rgba(10,15,30,0.2)', borderTop: '2.5px solid #0A0F1E',
     borderRadius: '50%', animation: 'spin 0.65s linear infinite',
+  },
+  availSpinner: {
+    display: 'inline-block', width: '16px', height: '16px', flexShrink: 0,
+    border: '2px solid rgba(56,189,248,0.2)', borderTop: '2px solid #38BDF8',
+    borderRadius: '50%', animation: 'spin 0.65s linear infinite',
+  },
+  availMsg: {
+    fontFamily: "'Barlow', sans-serif",
+    fontSize: '12px', color: '#94A3B8',
+    paddingLeft: '4px',
   },
 }
