@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useLocation } from 'react-router-dom'
 import MapView from '../components/MapView.jsx'
 import StartStopControls from '../components/StartStopControls.jsx'
 import UserBadge from '../components/UserBadge.jsx'
@@ -22,6 +22,7 @@ import {
 
 export default function GamePage() {
   const navigate = useNavigate()
+  const location = useLocation()
   const user = (() => {
     try { return JSON.parse(localStorage.getItem('territory_user')) } catch { return null }
   })()
@@ -49,7 +50,14 @@ export default function GamePage() {
 
   useEffect(() => {
     if (!user) { navigate('/'); return }
-    loadAllZones().then(setZones).catch((e) => console.error('Gabim zones:', e))
+    loadAllZones().then((z) => {
+      setZones(z)
+      const focusId = location.state?.focusUserId
+      if (focusId) {
+        const pts = z.filter((z) => z.user_id === focusId).flatMap((z) => z.points_json || [])
+        if (pts.length) setTimeout(() => mapRef.current?.fitZone(pts), 600)
+      }
+    }).catch((e) => console.error('Gabim zones:', e))
     loadLeaderboard().then(setLeaderboard).catch(() => {})
 
     // Subscribe to real-time player positions
