@@ -6,27 +6,24 @@ import 'leaflet/dist/leaflet.css'
 const ALBANIA_CENTER = [41.1533, 20.1683]
 const DEFAULT_ZOOM = 7
 
-function personMarkerHtml(color, size = 40) {
-  const inner = size - 10
+function personMarkerHtml(color) {
   return `
-    <div style="position:relative;width:${size}px;height:${size}px;">
+    <div style="position:relative;width:36px;height:48px;filter:drop-shadow(0 4px 8px rgba(0,0,0,0.5));">
+      <svg viewBox="0 0 36 48" width="36" height="48" xmlns="http://www.w3.org/2000/svg">
+        <path d="M18 0C8.059 0 0 8.059 0 18c0 13.5 18 30 18 30s18-16.5 18-30C36 8.059 27.941 0 18 0z" fill="${color}"/>
+        <path d="M18 2C9.163 2 2 9.163 2 18c0 11.5 16 27 16 27s16-15.5 16-27C34 9.163 26.837 2 18 2z" fill="white" opacity="0.12"/>
+        <circle cx="18" cy="15" r="5.5" fill="white"/>
+        <path d="M7 30c0-6.075 4.925-11 11-11s11 4.925 11 11" fill="white"/>
+      </svg>
       <div style="
-        position:absolute;inset:0;border-radius:50%;
-        background:${color};opacity:0.18;
-        animation:pulse-ring 1.8s ease-out infinite;
+        position:absolute;
+        bottom:-2px;left:50%;
+        transform:translateX(-50%);
+        width:14px;height:5px;
+        background:rgba(0,0,0,0.2);
+        border-radius:50%;
+        filter:blur(3px);
       "></div>
-      <div style="
-        position:absolute;inset:5px;border-radius:50%;
-        background:${color};
-        border:2.5px solid #fff;
-        box-shadow:0 3px 14px rgba(0,0,0,0.45), 0 0 0 2px ${color}44;
-        display:flex;align-items:center;justify-content:center;
-      ">
-        <svg width="${inner * 0.55}" height="${inner * 0.55}" viewBox="0 0 24 24" fill="white">
-          <circle cx="12" cy="8" r="4"/>
-          <path d="M4 20c0-3.9 3.6-7 8-7s8 3.1 8 7" fill="white"/>
-        </svg>
-      </div>
     </div>
   `
 }
@@ -34,9 +31,9 @@ function personMarkerHtml(color, size = 40) {
 function createGPSMarkerIcon(color = '#38BDF8') {
   return L.divIcon({
     className: '',
-    html: personMarkerHtml(color, 40),
-    iconSize: [40, 40],
-    iconAnchor: [20, 20],
+    html: personMarkerHtml(color),
+    iconSize: [36, 48],
+    iconAnchor: [18, 48],
   })
 }
 
@@ -104,9 +101,9 @@ const MapView = forwardRef(function MapView({ zones = [], trackPoints = [], user
       } else {
         const icon = L.divIcon({
           className: '',
-          html: personMarkerHtml(color, 36),
-          iconSize: [36, 36],
-          iconAnchor: [18, 18],
+          html: personMarkerHtml(color),
+          iconSize: [36, 48],
+          iconAnchor: [18, 48],
         })
         const marker = L.marker(pos, { icon, zIndexOffset: 900 })
           .addTo(mapRef.current)
