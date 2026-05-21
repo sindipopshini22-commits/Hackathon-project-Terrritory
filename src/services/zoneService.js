@@ -75,11 +75,11 @@ export async function saveZone({ userId, points, color }) {
 export async function loadAllZones() {
   const { data, error } = await supabase
     .from('zones')
-    .select('*')
+    .select('*, users(username)')
     .order('created_at', { ascending: false })
 
   if (error) throw error
-  return data || []
+  return (data || []).map((z) => ({ ...z, username: z.users?.username || '' }))
 }
 
 /**
