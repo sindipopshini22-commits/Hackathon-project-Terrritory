@@ -329,6 +329,17 @@ a {
   justify-content: center;
 }
 
+.chat-error,
+.group-error {
+  color: var(--red);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.chat-error {
+  padding: 0 12px 12px;
+}
+
 
 /* Group System Styles */
 .glass-panel {

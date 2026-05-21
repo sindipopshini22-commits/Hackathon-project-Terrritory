@@ -7,7 +7,31 @@ export default function ChatModule({ user, roomId, groupId }) {
   const [newMessage, setNewMessage] = useState('');
   const [isOpen, setIsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('global'); // 'global', 'room', 'group'
+  const [isSending, setIsSending] = useState(false);
+  const [sendError, setSendError] = useState('');
   const messagesEndRef = useRef(null);
+
+  const getChatScope = () => {
+    if (activeTab === 'room' && roomId) return `room-${roomId}`;
+    if (activeTab === 'group' && groupId) return `group-${groupId}`;
+    return 'global';
+  };
+
+  const getLocalMessages = () => {
+    try {
+      return JSON.parse(localStorage.getItem(`territory-chat-${getChatScope()}`) || '[]');
+    } catch {
+      return [];
+    }
+  };
+
+  const saveLocalMessages = (nextMessages) => {
+    localStorage.setItem(`territory-chat-${getChatScope()}`, JSON.stringify(nextMessages.slice(-50)));
+  };
+
+  const isMissingTableError = (error) => {
+    return error?.code === 'PGRST205' || error?.message?.includes("Could not find the table");
+  };
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -40,6 +64,10 @@ export default function ChatModule({ user, roomId, groupId }) {
       }
 
       const { data, error } = await query;
+      if (isMissingTableError(error)) {
+        setMessages(getLocalMessages());
+        return;
+      }
       if (!error) setMessages(data || []);
     };
 
@@ -63,11 +91,11 @@ export default function ChatModule({ user, roomId, groupId }) {
 
         // Filter based on active tab
         if (activeTab === 'global' && !payload.new.room_id && !payload.new.group_id) {
-          setMessages(prev => [...prev, fullMessage]);
+          setMessages(prev => prev.some(msg => msg.id === fullMessage.id) ? prev : [...prev, fullMessage]);
         } else if (activeTab === 'room' && payload.new.room_id === roomId) {
-          setMessages(prev => [...prev, fullMessage]);
+          setMessages(prev => prev.some(msg => msg.id === fullMessage.id) ? prev : [...prev, fullMessage]);
         } else if (activeTab === 'group' && payload.new.group_id === groupId) {
-          setMessages(prev => [...prev, fullMessage]);
+          setMessages(prev => prev.some(msg => msg.id === fullMessage.id) ? prev : [...prev, fullMessage]);
         }
       })
       .subscribe();
@@ -78,24 +106,67 @@ export default function ChatModule({ user, roomId, groupId }) {
   }, [user, activeTab, roomId, groupId]);
 
   const sendMessage = async (e) => {
-    e.preventDefault();
-    if (!newMessage.trim() || !user) return;
+    e?.preventDefault();
+    const content = newMessage.trim();
+    if (!content || !user || isSending) return;
 
     const messageData = {
       sender_id: user.id,
-      content: newMessage.trim(),
+      content,
       room_id: activeTab === 'room' ? roomId : null,
       group_id: activeTab === 'group' ? groupId : null,
     };
 
-    const { error } = await supabase.from('messages').insert(messageData);
-    if (!error) setNewMessage('');
+    const tempId = `pending-${Date.now()}`;
+    const pendingMessage = {
+      ...messageData,
+      id: tempId,
+      users: { username: user.username, color: user.color },
+      created_at: new Date().toISOString(),
+    };
+
+    setSendError('');
+    setIsSending(true);
+    setNewMessage('');
+    setMessages(prev => [...prev, pendingMessage]);
+
+    const { data, error } = await supabase
+      .from('messages')
+      .insert(messageData)
+      .select(`
+        *,
+        users (username, color)
+      `)
+      .single();
+
+    if (isMissingTableError(error)) {
+      setMessages(prev => {
+        const next = prev.map(msg => (msg.id === tempId ? { ...pendingMessage, id: `local-${Date.now()}` } : msg));
+        saveLocalMessages(next);
+        return next;
+      });
+    } else if (error) {
+      setMessages(prev => prev.filter(msg => msg.id !== tempId));
+      setNewMessage(content);
+      setSendError(error.message || 'Mesazhi nuk u dergua.');
+    } else if (data) {
+      setMessages(prev => prev.map(msg => (msg.id === tempId ? data : msg)));
+    }
+
+    setIsSending(false);
+  };
+
+  const handleMessageKeyDown = (e) => {
+    if (e.key !== 'Enter' || e.shiftKey) return;
+
+    e.preventDefault();
+    sendMessage(e);
   };
 
   return (
     <div className={`chat-container ${isOpen ? 'open' : ''}`}>
       {!isOpen && (
-        <button className="chat-toggle" onClick={() => setIsOpen(true)}>
+        <button type="button" className="chat-toggle" onClick={() => setIsOpen(true)}>
           <MessageCircle size={24} />
         </button>
       )}
@@ -105,7 +176,8 @@ export default function ChatModule({ user, roomId, groupId }) {
           <div className="chat-header">
             <h3>CHAT</h3>
             <div className="chat-tabs">
-              <button 
+              <button
+                type="button"
                 className={activeTab === 'global' ? 'active' : ''} 
                 onClick={() => setActiveTab('global')}
                 title="Global Chat"
@@ -113,7 +185,8 @@ export default function ChatModule({ user, roomId, groupId }) {
                 <Globe size={16} />
               </button>
               {roomId && (
-                <button 
+                <button
+                  type="button"
                   className={activeTab === 'room' ? 'active' : ''} 
                   onClick={() => setActiveTab('room')}
                   title="Room Chat"
@@ -122,7 +195,8 @@ export default function ChatModule({ user, roomId, groupId }) {
                 </button>
               )}
               {groupId && (
-                <button 
+                <button
+                  type="button"
                   className={activeTab === 'group' ? 'active' : ''} 
                   onClick={() => setActiveTab('group')}
                   title="Group Chat"
@@ -131,7 +205,7 @@ export default function ChatModule({ user, roomId, groupId }) {
                 </button>
               )}
             </div>
-            <button className="chat-close" onClick={() => setIsOpen(false)}>
+            <button type="button" className="chat-close" onClick={() => setIsOpen(false)}>
               <X size={20} />
             </button>
           </div>
@@ -154,11 +228,13 @@ export default function ChatModule({ user, roomId, groupId }) {
               placeholder="Shkruaj një mesazh..."
               value={newMessage}
               onChange={(e) => setNewMessage(e.target.value)}
+              onKeyDown={handleMessageKeyDown}
             />
-            <button type="submit">
+            <button type="submit" disabled={isSending || !newMessage.trim()}>
               <Send size={18} />
             </button>
           </form>
+          {sendError && <p className="chat-error">{sendError}</p>}
         </div>
       )}
     </div>

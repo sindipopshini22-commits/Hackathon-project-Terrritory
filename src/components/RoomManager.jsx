@@ -7,6 +7,23 @@ export default function RoomManager({ user, currentRoomId, onRoomSelect }) {
   const [newRoomName, setNewRoomName] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+
+  const isMissingTableError = (error) => {
+    return error?.code === 'PGRST205' || error?.message?.includes("Could not find the table");
+  };
+
+  const getLocalRooms = () => {
+    try {
+      return JSON.parse(localStorage.getItem('territory-rooms') || '[]');
+    } catch {
+      return [];
+    }
+  };
+
+  const saveLocalRooms = (nextRooms) => {
+    localStorage.setItem('territory-rooms', JSON.stringify(nextRooms));
+  };
 
   useEffect(() => {
     fetchRooms();
@@ -14,18 +31,25 @@ export default function RoomManager({ user, currentRoomId, onRoomSelect }) {
 
   const fetchRooms = async () => {
     setIsLoading(true);
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from('rooms')
       .select('*')
       .order('created_at', { ascending: false });
-    setRooms(data || []);
+    if (isMissingTableError(error)) {
+      setRooms(getLocalRooms());
+    } else if (error) {
+      setErrorMessage(error.message || 'Dhomat nuk u ngarkuan.');
+    } else {
+      setRooms(data || []);
+    }
     setIsLoading(false);
   };
 
   const createRoom = async (e) => {
-    e.preventDefault();
-    if (!newRoomName.trim()) return;
+    e?.preventDefault();
+    if (!newRoomName.trim() || isLoading) return;
     setIsLoading(true);
+    setErrorMessage('');
 
     const { data, error } = await supabase
       .from('rooms')
@@ -36,7 +60,22 @@ export default function RoomManager({ user, currentRoomId, onRoomSelect }) {
       .select()
       .single();
 
-    if (data) {
+    if (isMissingTableError(error)) {
+      const room = {
+        id: `local-${Date.now()}`,
+        name: newRoomName.trim(),
+        created_by: user.id,
+        created_at: new Date().toISOString(),
+      };
+      const nextRooms = [room, ...getLocalRooms()];
+      saveLocalRooms(nextRooms);
+      setRooms(nextRooms);
+      setNewRoomName('');
+      setIsCreating(false);
+      onRoomSelect(room.id);
+    } else if (error) {
+      setErrorMessage(error.message || 'Dhoma nuk u krijua.');
+    } else if (data) {
       setNewRoomName('');
       setIsCreating(false);
       fetchRooms();
@@ -45,12 +84,19 @@ export default function RoomManager({ user, currentRoomId, onRoomSelect }) {
     setIsLoading(false);
   };
 
+  const handleRoomNameKeyDown = (e) => {
+    if (e.key !== 'Enter') return;
+
+    e.preventDefault();
+    createRoom(e);
+  };
+
   return (
     <div className="room-manager glass-panel">
       <div className="panel-header">
         <LayoutGrid size={20} className="icon-blue" />
         <h3>LOBBY</h3>
-        <button className="add-room-btn" onClick={() => setIsCreating(!isCreating)}>
+        <button type="button" className="add-room-btn" onClick={() => setIsCreating(!isCreating)}>
           <Plus size={18} />
         </button>
       </div>
@@ -62,13 +108,15 @@ export default function RoomManager({ user, currentRoomId, onRoomSelect }) {
             placeholder="Emri i dhomës..."
             value={newRoomName}
             onChange={(e) => setNewRoomName(e.target.value)}
+            onKeyDown={handleRoomNameKeyDown}
             autoFocus
           />
-          <button type="submit" disabled={isLoading}>
+          <button type="submit" disabled={isLoading || !newRoomName.trim()}>
             KRIJO
           </button>
         </form>
       )}
+      {errorMessage && <p className="group-error">{errorMessage}</p>}
 
       <div className="room-list">
         {isLoading && <Loader2 className="spin centered" />}

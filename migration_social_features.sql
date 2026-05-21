@@ -16,8 +16,15 @@ CREATE TABLE IF NOT EXISTS rooms (
 );
 
 -- 3. Add foreign key constraint for zones.room_id
-ALTER TABLE zones ADD CONSTRAINT fk_zones_room_id 
-  FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE;
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'fk_zones_room_id'
+  ) THEN
+    ALTER TABLE zones ADD CONSTRAINT fk_zones_room_id
+      FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE;
+  END IF;
+END $$;
 
 -- 4. Create GROUPS table
 CREATE TABLE IF NOT EXISTS groups (
@@ -61,23 +68,38 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS pin text;
 -- ============================================
 
 ALTER TABLE rooms ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Rooms are publicly readable" ON rooms;
+DROP POLICY IF EXISTS "Anyone can create a room" ON rooms;
 CREATE POLICY "Rooms are publicly readable" ON rooms FOR SELECT USING (true);
 CREATE POLICY "Anyone can create a room" ON rooms FOR INSERT WITH CHECK (true);
 
 ALTER TABLE groups ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Groups are publicly readable" ON groups;
+DROP POLICY IF EXISTS "Anyone can create a group" ON groups;
 CREATE POLICY "Groups are publicly readable" ON groups FOR SELECT USING (true);
 CREATE POLICY "Anyone can create a group" ON groups FOR INSERT WITH CHECK (true);
 
 ALTER TABLE group_members ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Group members are publicly readable" ON group_members;
+DROP POLICY IF EXISTS "Anyone can join a group" ON group_members;
+DROP POLICY IF EXISTS "Members can leave groups" ON group_members;
 CREATE POLICY "Group members are publicly readable" ON group_members FOR SELECT USING (true);
 CREATE POLICY "Anyone can join a group" ON group_members FOR INSERT WITH CHECK (true);
 CREATE POLICY "Members can leave groups" ON group_members FOR DELETE USING (true);
 
 ALTER TABLE messages ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Messages are publicly readable" ON messages;
+DROP POLICY IF EXISTS "Anyone can send a message" ON messages;
 CREATE POLICY "Messages are publicly readable" ON messages FOR SELECT USING (true);
 CREATE POLICY "Anyone can send a message" ON messages FOR INSERT WITH CHECK (true);
 
 -- ============================================
 -- Enable Realtime for messages table
 -- ============================================
-ALTER PUBLICATION supabase_realtime ADD TABLE messages;
+DO $$
+BEGIN
+  ALTER PUBLICATION supabase_realtime ADD TABLE messages;
+EXCEPTION
+  WHEN duplicate_object THEN NULL;
+  WHEN undefined_object THEN NULL;
+END $$;

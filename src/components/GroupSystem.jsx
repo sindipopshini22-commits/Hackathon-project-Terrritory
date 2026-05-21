@@ -1,12 +1,27 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../services/supabaseClient';
-import { Shield, Plus, UserPlus, LogOut, Loader2 } from 'lucide-react';
+import { Shield, Plus, LogOut, Loader2 } from 'lucide-react';
 
 export default function GroupSystem({ user, onGroupUpdate }) {
   const [group, setGroup] = useState(null);
   const [members, setMembers] = useState([]);
   const [newGroupName, setNewGroupName] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+
+  const localGroupKey = user ? `territory-group-${user.id}` : 'territory-group';
+
+  const isMissingTableError = (error) => {
+    return error?.code === 'PGRST205' || error?.message?.includes("Could not find the table");
+  };
+
+  const loadLocalGroup = () => {
+    try {
+      return JSON.parse(localStorage.getItem(localGroupKey) || 'null');
+    } catch {
+      return null;
+    }
+  };
 
   useEffect(() => {
     if (user) {
@@ -22,6 +37,15 @@ export default function GroupSystem({ user, onGroupUpdate }) {
       .select('group_id')
       .eq('user_id', user.id)
       .single();
+
+    if (isMissingTableError(memError)) {
+      const localGroup = loadLocalGroup();
+      setGroup(localGroup);
+      setMembers(localGroup ? [{ username: user.username, color: user.color }] : []);
+      onGroupUpdate?.(localGroup);
+      setIsLoading(false);
+      return;
+    }
 
     if (membership) {
       const { data: groupData } = await supabase
@@ -52,30 +76,75 @@ export default function GroupSystem({ user, onGroupUpdate }) {
   };
 
   const createGroup = async (e) => {
-    e.preventDefault();
-    if (!newGroupName.trim()) return;
+    e?.preventDefault();
+    const groupName = newGroupName.trim();
+    if (!groupName || !user || isLoading) return;
     setIsLoading(true);
+    setErrorMessage('');
 
     const { data: newGroup, error: groupError } = await supabase
       .from('groups')
-      .insert({ name: newGroupName.trim(), leader_id: user.id })
+      .insert({ name: groupName, leader_id: user.id })
       .select()
       .single();
 
-    if (newGroup) {
-      await supabase.from('group_members').insert({
+    if (isMissingTableError(groupError)) {
+      const localGroup = {
+        id: `local-${user.id}`,
+        name: groupName,
+        leader_id: user.id,
+        created_at: new Date().toISOString(),
+      };
+      localStorage.setItem(localGroupKey, JSON.stringify(localGroup));
+      setNewGroupName('');
+      setGroup(localGroup);
+      setMembers([{ username: user.username, color: user.color }]);
+      onGroupUpdate?.(localGroup);
+      setIsLoading(false);
+      return;
+    }
+
+    if (groupError || !newGroup) {
+      setErrorMessage(groupError?.message || 'Grupi nuk u krijua.');
+      setIsLoading(false);
+      return;
+    }
+
+    const { error: memberError } = await supabase.from('group_members').insert({
         user_id: user.id,
         group_id: newGroup.id
       });
+
+    if (memberError) {
+      setErrorMessage(memberError.message || 'Grupi u krijua, por nuk u shtove si anetar.');
+    } else {
       setNewGroupName('');
-      fetchUserGroup();
+      setGroup(newGroup);
+      setMembers([{ username: user.username, color: user.color }]);
+      onGroupUpdate?.(newGroup);
     }
+
     setIsLoading(false);
+  };
+
+  const handleGroupNameKeyDown = (e) => {
+    if (e.key !== 'Enter') return;
+
+    e.preventDefault();
+    createGroup(e);
   };
 
   const leaveGroup = async () => {
     if (!group) return;
     setIsLoading(true);
+    if (String(group.id).startsWith('local-')) {
+      localStorage.removeItem(localGroupKey);
+      setGroup(null);
+      setMembers([]);
+      onGroupUpdate?.(null);
+      setIsLoading(false);
+      return;
+    }
     await supabase
       .from('group_members')
       .delete()
@@ -100,7 +169,7 @@ export default function GroupSystem({ user, onGroupUpdate }) {
         <div className="group-info">
           <div className="group-name">
             <strong>{group.name}</strong>
-            <button className="leave-btn" onClick={leaveGroup} title="Dil nga grupi">
+            <button type="button" className="leave-btn" onClick={leaveGroup} title="Dil nga grupi">
               <LogOut size={16} />
             </button>
           </div>
@@ -123,10 +192,16 @@ export default function GroupSystem({ user, onGroupUpdate }) {
             placeholder="Emri i grupit të ri..."
             value={newGroupName}
             onChange={(e) => setNewGroupName(e.target.value)}
+            onKeyDown={handleGroupNameKeyDown}
           />
-          <button type="submit" disabled={isLoading}>
+          <button
+            type="submit"
+            onClick={createGroup}
+            disabled={isLoading || !newGroupName.trim()}
+          >
             <Plus size={18} /> KRIJO
           </button>
+          {errorMessage && <p className="group-error">{errorMessage}</p>}
         </form>
       )}
     </div>
