@@ -270,6 +270,13 @@ export default function GamePage() {
           entries={leaderboard}
           currentUserId={user?.id}
           onViewAll={() => navigate('/leaderboard')}
+          onSelectPlayer={(userId) => {
+            const userZones = zones.filter((z) => z.user_id === userId)
+            if (!userZones.length) return
+            // Merge all points of the user's zones for fitting bounds
+            const allPoints = userZones.flatMap((z) => z.points_json || [])
+            mapRef.current?.fitZone(allPoints)
+          }}
         />
 
         {/* Zone count badge */}

@@ -3,7 +3,7 @@ import { formatArea } from '../utils/geoUtils.js'
 
 const MEDAL = ['🥇', '🥈', '🥉']
 
-export default function MiniLeaderboard({ entries = [], currentUserId, onViewAll }) {
+export default function MiniLeaderboard({ entries = [], currentUserId, onViewAll, onSelectPlayer }) {
   const [open, setOpen] = useState(false)
   const top10 = entries.slice(0, 10)
 
@@ -35,11 +35,19 @@ export default function MiniLeaderboard({ entries = [], currentUserId, onViewAll
               top10.map((entry, i) => {
                 const isMe = entry.user_id === currentUserId
                 return (
-                  <div key={entry.user_id} style={{
-                    ...s.row,
-                    background: isMe ? 'rgba(56,189,248,0.1)' : 'transparent',
-                    borderLeft: isMe ? '2px solid #38BDF8' : '2px solid transparent',
-                  }}>
+                  <div
+                    key={entry.user_id}
+                    onClick={() => {
+                      onSelectPlayer?.(entry.user_id)
+                      setOpen(false)
+                    }}
+                    style={{
+                      ...s.row,
+                      background: isMe ? 'rgba(56,189,248,0.1)' : 'transparent',
+                      borderLeft: isMe ? '2px solid #38BDF8' : '2px solid transparent',
+                      cursor: 'pointer',
+                    }}
+                  >
                     <span style={s.rank}>
                       {i < 3 ? MEDAL[i] : <span style={s.rankNum}>{i + 1}</span>}
                     </span>

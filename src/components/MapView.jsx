@@ -78,6 +78,12 @@ const MapView = forwardRef(function MapView({ zones = [], trackPoints = [], user
     centerOn(lat, lng, zoom = 16) {
       mapRef.current?.setView([lat, lng], zoom, { animate: true })
     },
+    fitZone(points) {
+      if (!mapRef.current || !points?.length) return
+      const latlngs = points.map((p) => [p.lat, p.lng])
+      const bounds = L.latLngBounds(latlngs)
+      mapRef.current.flyToBounds(bounds, { padding: [48, 48], animate: true, duration: 1.2 })
+    },
     updateOtherPlayer(userId, lat, lng, color, username) {
       if (!mapRef.current) return
       const pos = [lat, lng]
