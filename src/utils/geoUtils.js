@@ -71,19 +71,19 @@ export const MOVEMENT_COLORS = {
  * - speed must be <= 25 km/h
  */
 export function shouldAddPoint(newPoint, lastPoint, speedKmH) {
-  if (newPoint.accuracy > 50) return { add: false, reason: 'low_accuracy' }
+  if (newPoint.accuracy > 100) return { add: false, reason: 'low_accuracy' }
   if (lastPoint) {
     const dist = calculateDistance(lastPoint, newPoint)
-    if (dist < 5) return { add: false, reason: 'too_close' }
+    if (dist < 3) return { add: false, reason: 'too_close' }
   }
-  if (speedKmH !== null && speedKmH > 25) return { add: false, reason: 'too_fast' }
+  if (speedKmH !== null && speedKmH > 50) return { add: false, reason: 'too_fast' }
   return { add: true, reason: null }
 }
 
 /**
  * Is the loop closed? Current point is within `thresholdM` of the start point.
  */
-export function isLoopClosed(currentPoint, startPoint, thresholdM = 25) {
+export function isLoopClosed(currentPoint, startPoint, thresholdM = 40) {
   if (!startPoint) return false
   return calculateDistance(currentPoint, startPoint) <= thresholdM
 }
@@ -107,11 +107,11 @@ export function canCreateZone({
 }) {
   const reasons = []
 
-  if (points.length < 10) reasons.push(`Nevojiten min 10 pika GPS (tani: ${points.length})`)
-  if (elapsedMs < 60000) reasons.push(`Nevojiten min 60 sekonda (tani: ${Math.floor(elapsedMs / 1000)}s)`)
-  if (totalDistanceM < 100) reasons.push(`Nevojiten min 100m (tani: ${totalDistanceM.toFixed(0)}m)`)
-  if (!isLoopClosed(currentPoint, points[0])) reasons.push('Kthehu afër pikës fillestare (<25m)')
-  if (speedKmH !== null && speedKmH > 25) reasons.push('Shpejtësia shumë e lartë')
+  if (points.length < 5) reasons.push(`Nevojiten min 5 pika GPS (tani: ${points.length})`)
+  if (elapsedMs < 30000) reasons.push(`Nevojiten min 30 sekonda (tani: ${Math.floor(elapsedMs / 1000)}s)`)
+  if (totalDistanceM < 50) reasons.push(`Nevojiten min 50m (tani: ${totalDistanceM.toFixed(0)}m)`)
+  if (!isLoopClosed(currentPoint, points[0])) reasons.push('Kthehu afër pikës fillestare (<40m)')
+  if (speedKmH !== null && speedKmH > 50) reasons.push('Shpejtësia shumë e lartë')
 
   return {
     canCreate: reasons.length === 0,

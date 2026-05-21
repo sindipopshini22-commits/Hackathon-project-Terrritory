@@ -113,7 +113,7 @@ export default function GamePage() {
       if (newPoints.length === 1) mapRef.current?.centerOn(rawPoint.lat, rawPoint.lng, 17)
       const dist = calculateTotalDistance(newPoints)
       setTotalDistance(dist)
-      if (newPoints.length >= 10) {
+      if (newPoints.length >= 5) {
         const { canCreate } = canCreateZone({ points: newPoints, elapsedMs, totalDistanceM: dist, currentPoint: rawPoint, speedKmH: speed })
         setZoneReady(canCreate)
       }
@@ -353,9 +353,9 @@ const sc = {
 
 function ZoneProgress({ points, elapsed, totalDist }) {
   const conditions = [
-    { done: points.length >= 10, val: `${points.length}/10`, label: 'pika' },
-    { done: elapsed >= 60000, val: `${Math.floor(elapsed / 1000)}s/60s`, label: 'kohë' },
-    { done: totalDist >= 100, val: `${totalDist.toFixed(0)}m/100m`, label: 'distancë' },
+    { done: points.length >= 5, val: `${points.length}/5`, label: 'pika' },
+    { done: elapsed >= 30000, val: `${Math.floor(elapsed / 1000)}s/30s`, label: 'kohë' },
+    { done: totalDist >= 50, val: `${totalDist.toFixed(0)}m/50m`, label: 'distancë' },
   ]
   return (
     <div style={zp.wrap}>
