@@ -7,7 +7,9 @@
       "Bash(git remote *)",
       "Bash(git push *)",
       "Bash(npm install *)",
-      "Bash(npm run *)"
+      "Bash(npm run *)",
+      "Bash(node -e \"const t = require\\('@turf/turf'\\); console.log\\(t.version || require\\('./node_modules/@turf/turf/package.json'\\).version\\)\")",
+      "Bash(node -e \"const t = require\\('@turf/turf'\\); const p1 = t.polygon\\([[[0,0],[1,0],[1,1],[0,1],[0,0]]]\\); const p2 = t.polygon\\([[[0.5,0.5],[1.5,0.5],[1.5,1.5],[0.5,1.5],[0.5,0.5]]]\\); const u = t.union\\(t.featureCollection\\([p1,p2]\\)\\); console.log\\('union type:', u.geometry.type\\); const d = t.difference\\(t.featureCollection\\([p1,p2]\\)\\); console.log\\('diff type:', d ? d.geometry.type : 'null'\\);\")"
     ]
   }
 }

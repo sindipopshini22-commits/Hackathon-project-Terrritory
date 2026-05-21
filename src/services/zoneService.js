@@ -1,6 +1,33 @@
-import polygonClipping from 'polygon-clipping'
+import * as turf from '@turf/turf'
 import { supabase } from './supabaseClient.js'
-import { convexHull, calculatePolygonArea, toClipPoly, fromClipPolyAll } from '../utils/geoUtils.js'
+import { convexHull, calculatePolygonArea } from '../utils/geoUtils.js'
+
+// Convert {lat,lng}[] → turf Polygon feature (closed ring, [lng,lat] order)
+function toTurfPoly(points) {
+  if (!points || points.length < 3) return null
+  const coords = points.map((p) => [p.lng, p.lat])
+  if (coords[0][0] !== coords[coords.length - 1][0] || coords[0][1] !== coords[coords.length - 1][1]) {
+    coords.push([coords[0][0], coords[0][1]])
+  }
+  try { return turf.polygon([coords]) } catch { return null }
+}
+
+// Extract {lat,lng}[] from a turf Feature<Polygon|MultiPolygon>
+// Returns array of point-arrays (one per polygon piece)
+function fromTurfFeature(feature) {
+  if (!feature?.geometry) return []
+  const { type, coordinates } = feature.geometry
+  if (type === 'Polygon') {
+    const pts = coordinates[0].slice(0, -1).map(([lng, lat]) => ({ lat, lng }))
+    return pts.length >= 3 ? [pts] : []
+  }
+  if (type === 'MultiPolygon') {
+    return coordinates
+      .map((poly) => poly[0].slice(0, -1).map(([lng, lat]) => ({ lat, lng })))
+      .filter((pts) => pts.length >= 3)
+  }
+  return []
+}
 
 /**
  * Login or create user by username only.
@@ -43,87 +70,72 @@ export async function loginUser(username, pin) {
 }
 
 /**
- * Save a zone:
- * 1. Union new zone with all existing zones of this user → merged territory
- * 2. Clip overlapping zones of other users (subtract merged territory from theirs)
- * 3. Delete all old user zones, insert merged result
- * Returns { zone, takenCount }
+ * Save a zone (turf.js-based):
+ * - Same user zones that overlap → union (merge into one)
+ * - Other users' zones that overlap → difference (clip their zone)
+ * - No overlap anywhere → new separate zone
  */
 export async function saveZone({ userId, points, color }) {
   const hullPoints = convexHull(points)
-  const newPoly = toClipPoly(hullPoints)
-  if (!newPoly) throw new Error('Zona është shumë e vogël.')
+  let newZonePoly = toTurfPoly(hullPoints)
+  if (!newZonePoly) throw new Error('Zona është shumë e vogël.')
 
-  // 1. Load all existing zones for this user
-  const { data: myZones, error: myZonesError } = await supabase
-    .from('zones').select('id, points_json').eq('user_id', userId)
-  if (myZonesError) throw myZonesError
+  // Load all existing zones
+  const { data: existingZones, error: fetchError } = await supabase
+    .from('zones').select('*')
+  if (fetchError) throw fetchError
 
-  // 2. Build the list of user's existing valid polygons
-  const existingPolys = (myZones || [])
-    .map((z) => toClipPoly(z.points_json))
-    .filter(Boolean)
-
-  // 3. Union: new zone + all existing user zones → merged territory
-  // Each element in mergedTerritory is one disconnected polygon piece
-  let mergedTerritory
-  if (existingPolys.length === 0) {
-    // No existing zones — just use the new zone
-    mergedTerritory = [newPoly[0]]
-  } else {
-    try {
-      const unionResult = polygonClipping.union(newPoly, ...existingPolys)
-      mergedTerritory = (unionResult && unionResult.length) ? unionResult : [newPoly[0], ...existingPolys.map(p => p[0])]
-    } catch {
-      // Union failed — keep all as separate pieces (will still replace old rows)
-      mergedTerritory = [newPoly[0], ...existingPolys.map(p => p[0])]
-    }
-  }
-
-  // 4. Clip overlapping zones of other users
-  const { data: others } = await supabase
-    .from('zones').select('id, points_json, user_id, color').neq('user_id', userId)
-
+  const ownZonesToDelete = [] // ids of own zones merged into newZonePoly
   let takenCount = 0
-  for (const zone of others || []) {
-    const zonePoly = toClipPoly(zone.points_json)
-    if (!zonePoly) continue
 
-    let intersection, remaining
-    try {
-      intersection = polygonClipping.intersection(mergedTerritory, zonePoly)
-      if (!intersection || !intersection.length) continue
-      remaining = polygonClipping.difference(zonePoly, mergedTerritory)
-    } catch {
-      continue
-    }
+  for (const oldZone of existingZones || []) {
+    const oldPoly = toTurfPoly(oldZone.points_json)
+    if (!oldPoly) continue
 
-    // Delete their zone
-    const { error: delErr } = await supabase.from('zones').delete().eq('id', zone.id)
-    if (delErr) continue // skip if can't delete (RLS)
-    takenCount++
+    // Skip if no intersection
+    let intersects = false
+    try { intersects = turf.booleanIntersects(newZonePoly, oldPoly) } catch { continue }
+    if (!intersects) continue
 
-    // Re-insert whatever is left of their zone
-    if (remaining && remaining.length) {
-      for (const pts of fromClipPolyAll(remaining)) {
-        if (pts.length < 3) continue
-        await supabase.from('zones').insert({ user_id: zone.user_id, points_json: pts, color: zone.color })
+    if (oldZone.user_id === userId) {
+      // ── SAME USER: union (merge old zone into the new one) ──
+      try {
+        const merged = turf.union(turf.featureCollection([newZonePoly, oldPoly]))
+        if (merged) {
+          newZonePoly = merged
+          ownZonesToDelete.push(oldZone.id)
+        }
+      } catch { /* skip if union fails for this pair */ }
+
+    } else {
+      // ── OTHER USER: clip their zone ──
+      let clipped = null
+      try { clipped = turf.difference(turf.featureCollection([oldPoly, newZonePoly])) } catch { continue }
+
+      const { error: delErr } = await supabase.from('zones').delete().eq('id', oldZone.id)
+      if (delErr) continue // RLS blocked — skip silently
+      takenCount++
+
+      // Re-insert whatever remains of their zone
+      if (clipped) {
+        for (const pts of fromTurfFeature(clipped)) {
+          await supabase.from('zones').insert({ user_id: oldZone.user_id, points_json: pts, color: oldZone.color })
+        }
       }
     }
   }
 
-  // 5. Delete ALL old user zones by user_id (catches any missed by ID list)
-  const { error: deleteError } = await supabase
-    .from('zones').delete().eq('user_id', userId)
-  if (deleteError) throw new Error('Nuk u fshihen zonat e vjetra. Shto DELETE policy në Supabase: CREATE POLICY "delete_zones" ON zones FOR DELETE USING (true);')
+  // Delete own old zones that were merged
+  if (ownZonesToDelete.length > 0) {
+    const { error: delErr } = await supabase.from('zones').delete().in('id', ownZonesToDelete)
+    if (delErr) throw new Error('Nuk u fshihen zonat e vjetra. Ekzekuto në Supabase SQL Editor: CREATE POLICY "delete_zones" ON zones FOR DELETE USING (true);')
+  }
 
-  // 6. Insert merged territory (one row per disconnected piece)
+  // Insert the new (possibly merged) zone — one row per disconnected piece
   let firstZone = null
-  for (const poly of mergedTerritory) {
-    const piecePts = fromClipPolyAll([poly])[0]
-    if (!piecePts || piecePts.length < 3) continue
+  for (const pts of fromTurfFeature(newZonePoly)) {
     const { data, error } = await supabase
-      .from('zones').insert({ user_id: userId, points_json: piecePts, color }).select().single()
+      .from('zones').insert({ user_id: userId, points_json: pts, color }).select().single()
     if (!error && !firstZone) firstZone = data
   }
 
@@ -131,16 +143,15 @@ export async function saveZone({ userId, points, color }) {
 }
 
 /**
- * One-time migration: merge all existing zones per user using the new union logic.
- * Call this once from the UI, then remove the trigger button.
+ * One-time migration: merge all existing zones per user.
  */
 export async function migrateAllZones() {
   const { data: allZones, error } = await supabase
     .from('zones').select('id, user_id, points_json, color')
   if (error) throw error
-  if (!allZones || !allZones.length) return { migrated: 0 }
+  if (!allZones?.length) return { migrated: 0 }
 
-  // Group zones by user
+  // Group by user
   const byUser = {}
   for (const z of allZones) {
     if (!byUser[z.user_id]) byUser[z.user_id] = []
@@ -149,29 +160,25 @@ export async function migrateAllZones() {
 
   let migrated = 0
   for (const [uid, zones] of Object.entries(byUser)) {
-    if (zones.length < 2) continue // only 1 zone, nothing to merge
+    if (zones.length < 2) continue
 
     const color = zones[0].color
-    const polys = zones.map((z) => toClipPoly(z.points_json)).filter(Boolean)
-    if (polys.length < 2) continue
+    let merged = toTurfPoly(zones[0].points_json)
+    if (!merged) continue
 
-    let merged
-    try {
-      merged = polygonClipping.union(...polys)
-    } catch {
-      continue
+    for (let i = 1; i < zones.length; i++) {
+      const poly = toTurfPoly(zones[i].points_json)
+      if (!poly) continue
+      try {
+        const result = turf.union(turf.featureCollection([merged, poly]))
+        if (result) merged = result
+      } catch { }
     }
-    if (!merged || !merged.length) continue
 
-    // Delete all old zones for this user
-    const { error: delErr } = await supabase
-      .from('zones').delete().eq('user_id', uid)
+    const { error: delErr } = await supabase.from('zones').delete().eq('user_id', uid)
     if (delErr) continue
 
-    // Insert merged result
-    for (const poly of merged) {
-      const pts = fromClipPolyAll([poly])[0]
-      if (!pts || pts.length < 3) continue
+    for (const pts of fromTurfFeature(merged)) {
       await supabase.from('zones').insert({ user_id: uid, points_json: pts, color })
     }
     migrated++
