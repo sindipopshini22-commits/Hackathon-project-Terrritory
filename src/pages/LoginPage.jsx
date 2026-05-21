@@ -65,14 +65,14 @@ const p = {
     letterSpacing: '0.16em',
     color: '#475569',
   },
-  boxes: { display: 'flex', gap: '10px', justifyContent: 'center' },
+  boxes: { display: 'flex', gap: '8px', justifyContent: 'center' },
   box: {
-    width: '56px',
-    height: '64px',
+    width: 'clamp(46px, 13vw, 56px)',
+    height: 'clamp(52px, 14vw, 60px)',
     borderRadius: '12px',
     border: '1.5px solid',
     textAlign: 'center',
-    fontSize: '28px',
+    fontSize: 'clamp(22px, 6vw, 28px)',
     fontWeight: 900,
     color: '#F1F5F9',
     fontFamily: "'Barlow Condensed', sans-serif",
@@ -97,7 +97,7 @@ export default function LoginPage() {
   const debounceRef = useRef(null)
 
   useEffect(() => {
-    const trimmed = username.trim()
+    const trimmed = username.trim().toLowerCase()
     if (trimmed.length < 2) { setAvailability('idle'); return }
     setAvailability('checking')
     clearTimeout(debounceRef.current)
@@ -113,7 +113,7 @@ export default function LoginPage() {
   }, [username])
 
   async function handleCheckUsername() {
-    const trimmed = username.trim()
+    const trimmed = username.trim().toLowerCase()
     if (trimmed.length < 3) { setError('Username duhet të ketë të paktën 3 karaktere.'); return }
     setLoading(true)
     setError('')
@@ -133,7 +133,7 @@ export default function LoginPage() {
     setLoading(true)
     setError('')
     try {
-      const user = await loginUser(username.trim(), pinStr)
+      const user = await loginUser(username.trim().toLowerCase(), pinStr)
       localStorage.setItem('territory_user', JSON.stringify(user))
       navigate('/game')
     } catch (err) {
@@ -151,7 +151,7 @@ export default function LoginPage() {
     setLoading(true)
     setError('')
     try {
-      const user = await registerUser(username.trim(), gender, pinStr)
+      const user = await registerUser(username.trim().toLowerCase(), gender, pinStr)
       localStorage.setItem('territory_user', JSON.stringify(user))
       navigate('/game')
     } catch (err) {
@@ -220,18 +220,18 @@ export default function LoginPage() {
                   />
                   {availability === 'checking' && <span style={s.availSpinner} />}
                   {availability === 'available' && <span style={{ fontSize: '18px' }}>✅</span>}
-                  {availability === 'taken' && <span style={{ fontSize: '18px' }}>❌</span>}
+                  {availability === 'taken' && <span style={{ fontSize: '18px' }}>🔑</span>}
                 </div>
 
                 {/* Availability message */}
                 {availability === 'taken' && (
-                  <div style={s.availMsg}>
-                    <span style={{ color: '#EF4444', fontWeight: 700 }}>"{username.trim()}"</span> është i zënë — zgjidh një tjetër.
+                  <div style={{ ...s.availMsg, color: '#38BDF8' }}>
+                    ✓ Username ekziston — kliko <strong>Vazhdo</strong> për të hyrë.
                   </div>
                 )}
                 {availability === 'available' && username.trim().length >= 3 && (
                   <div style={{ ...s.availMsg, color: '#22C55E' }}>
-                    ✓ Username i disponueshëm!
+                    ✓ Username i disponueshëm — do të krijohet llogari e re.
                   </div>
                 )}
                 {username.trim().length > 0 && username.trim().length < 3 && (
@@ -243,10 +243,10 @@ export default function LoginPage() {
               {error && <div style={s.error}>{error}</div>}
               <button
                 onClick={handleCheckUsername}
-                disabled={loading || availability === 'taken' || username.trim().length < 3}
+                disabled={loading || username.trim().length < 3 || availability === 'checking'}
                 style={{
                   ...s.btn,
-                  opacity: (loading || availability === 'taken' || username.trim().length < 3) ? 0.45 : 1,
+                  opacity: (loading || username.trim().length < 3 || availability === 'checking') ? 0.45 : 1,
                 }}
               >
                 {loading ? <span style={s.spinner} /> : <>Vazhdo <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M5 12h14M12 5l7 7-7 7"/></svg></>}
@@ -328,38 +328,42 @@ const s = {
     justifyContent: 'center',
     background: '#0A0F1E',
     position: 'relative',
-    overflow: 'hidden',
-    paddingTop: 'max(20px, env(safe-area-inset-top))',
-    paddingBottom: 'max(20px, env(safe-area-inset-bottom))',
+    overflowX: 'hidden',
+    paddingTop: 'max(24px, env(safe-area-inset-top))',
+    paddingBottom: 'max(24px, env(safe-area-inset-bottom))',
     paddingLeft: '20px',
     paddingRight: '20px',
   },
   bgGlow1: {
-    position: 'absolute', top: '-20%', left: '50%', transform: 'translateX(-50%)',
+    position: 'fixed', top: '-20%', left: '50%', transform: 'translateX(-50%)',
     width: '140%', height: '60%',
     background: 'radial-gradient(ellipse, rgba(56,189,248,0.1) 0%, transparent 65%)',
     pointerEvents: 'none',
+    zIndex: 0,
   },
   bgGlow2: {
-    position: 'absolute', bottom: '-10%', right: '-20%',
+    position: 'fixed', bottom: '-10%', right: '-20%',
     width: '80%', height: '50%',
     background: 'radial-gradient(ellipse, rgba(34,197,94,0.06) 0%, transparent 65%)',
     pointerEvents: 'none',
+    zIndex: 0,
   },
   grid: {
-    position: 'absolute', inset: 0,
+    position: 'fixed', inset: 0,
     backgroundImage: `linear-gradient(rgba(56,189,248,0.035) 1px, transparent 1px),linear-gradient(90deg, rgba(56,189,248,0.035) 1px, transparent 1px)`,
     backgroundSize: '44px 44px',
     pointerEvents: 'none',
+    zIndex: 0,
   },
   container: {
     position: 'relative', width: '100%', maxWidth: '420px',
-    display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '24px',
+    display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px',
     animation: 'slideUp 0.5s cubic-bezier(0.16, 1, 0.3, 1)',
+    zIndex: 1,
   },
-  logoSection: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '10px' },
+  logoSection: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' },
   iconWrap: {
-    position: 'relative', width: '72px', height: '72px',
+    position: 'relative', width: '62px', height: '62px',
     display: 'flex', alignItems: 'center', justifyContent: 'center',
   },
   iconOuter: {
@@ -370,7 +374,7 @@ const s = {
   iconSvg: { animation: 'float 3s ease-in-out infinite', position: 'relative', zIndex: 1 },
   title: {
     fontFamily: "'Barlow Condensed', sans-serif",
-    fontSize: '48px', fontWeight: 900, letterSpacing: '0.14em', lineHeight: 1,
+    fontSize: 'clamp(36px, 10vw, 48px)', fontWeight: 900, letterSpacing: '0.14em', lineHeight: 1,
     background: 'linear-gradient(135deg, #F1F5F9 0%, #38BDF8 60%, #0EA5E9 100%)',
     WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', backgroundClip: 'text',
   },
@@ -380,14 +384,14 @@ const s = {
   },
   card: {
     width: '100%',
-    background: 'rgba(19,28,46,0.85)',
+    background: 'rgba(19,28,46,0.9)',
     backdropFilter: 'blur(24px)', WebkitBackdropFilter: 'blur(24px)',
     border: '1px solid rgba(56,189,248,0.12)',
-    borderRadius: '24px', padding: '28px 24px',
+    borderRadius: '22px', padding: 'clamp(18px, 5vw, 28px) clamp(16px, 5vw, 24px)',
     boxShadow: '0 32px 80px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.05)',
   },
-  stepWrap: { display: 'flex', flexDirection: 'column', gap: '16px' },
-  backRow: { display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '-4px' },
+  stepWrap: { display: 'flex', flexDirection: 'column', gap: '13px' },
+  backRow: { display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '-2px' },
   backBtn: {
     width: '32px', height: '32px', borderRadius: '8px',
     background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.08)',
@@ -399,19 +403,19 @@ const s = {
   },
   stepTitle: {
     fontFamily: "'Barlow Condensed', sans-serif",
-    fontSize: '26px', fontWeight: 900, letterSpacing: '0.06em', color: '#F1F5F9',
+    fontSize: '24px', fontWeight: 900, letterSpacing: '0.06em', color: '#F1F5F9',
   },
   stepSub: {
     fontFamily: "'Barlow', sans-serif",
-    fontSize: '13px', color: '#475569', marginTop: '-8px',
+    fontSize: '13px', color: '#475569', marginTop: '-6px',
   },
   welcome: {
     fontFamily: "'Barlow', sans-serif",
-    fontSize: '14px', color: '#64748B', marginBottom: '-10px',
+    fontSize: '14px', color: '#64748B', marginBottom: '-8px',
   },
   welcomeName: {
     fontFamily: "'Barlow Condensed', sans-serif",
-    fontSize: '30px', fontWeight: 900, color: '#38BDF8', letterSpacing: '0.06em',
+    fontSize: '28px', fontWeight: 900, color: '#38BDF8', letterSpacing: '0.06em',
   },
   field: { display: 'flex', flexDirection: 'column', gap: '8px' },
   label: {
@@ -421,7 +425,7 @@ const s = {
   inputWrap: {
     display: 'flex', alignItems: 'center', gap: '10px',
     background: 'rgba(10,15,30,0.8)', border: '1.5px solid rgba(255,255,255,0.08)',
-    borderRadius: '12px', padding: '0 16px', height: '52px',
+    borderRadius: '12px', padding: '0 16px', height: '50px',
   },
   input: {
     flex: 1, background: 'transparent', border: 'none',
@@ -429,8 +433,8 @@ const s = {
   },
   genderRow: { display: 'flex', gap: '10px' },
   genderBtn: {
-    flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px',
-    padding: '14px 10px', borderRadius: '14px',
+    flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '5px',
+    padding: '10px 8px', borderRadius: '14px',
     background: 'rgba(255,255,255,0.03)', border: '1.5px solid rgba(255,255,255,0.08)',
     color: '#64748B', cursor: 'pointer',
     fontFamily: "'Barlow Condensed', sans-serif", fontSize: '13px', fontWeight: 700, letterSpacing: '0.06em',
@@ -446,7 +450,7 @@ const s = {
     fontSize: '13px', color: '#FCA5A5', fontFamily: "'Barlow', sans-serif",
   },
   btn: {
-    width: '100%', height: '54px',
+    width: '100%', height: '50px',
     background: 'linear-gradient(135deg, #38BDF8 0%, #0EA5E9 100%)',
     color: '#0A0F1E', border: 'none', borderRadius: '13px',
     fontSize: '17px', fontWeight: 900, letterSpacing: '0.08em',

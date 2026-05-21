@@ -6,21 +6,22 @@ import { pointInPolygon, getPolygonCenter, convexHull, calculatePolygonArea } fr
  * Returns the user object.
  */
 export async function checkUserExists(username) {
+  const lower = username.trim().toLowerCase()
   const { data } = await supabase
     .from('users')
     .select('id')
-    .eq('username', username.trim())
+    .eq('username', lower)
     .maybeSingle()
   return !!data
 }
 
 export async function registerUser(username, gender, pin) {
-  const trimmed = username.trim()
-  if (!trimmed) throw new Error('Username nuk mund të jetë bosh.')
-  const color = generateColor(trimmed)
+  const lower = username.trim().toLowerCase()
+  if (!lower) throw new Error('Username nuk mund të jetë bosh.')
+  const color = generateColor(lower)
   const { data, error } = await supabase
     .from('users')
-    .insert({ username: trimmed, color, gender, pin })
+    .insert({ username: lower, color, gender, pin })
     .select()
     .single()
   if (error) throw error
@@ -28,11 +29,11 @@ export async function registerUser(username, gender, pin) {
 }
 
 export async function loginUser(username, pin) {
-  const trimmed = username.trim()
+  const lower = username.trim().toLowerCase()
   const { data, error } = await supabase
     .from('users')
     .select('*')
-    .eq('username', trimmed)
+    .eq('username', lower)
     .maybeSingle()
   if (error) throw error
   if (!data) throw new Error('Ky username nuk ekziston.')
