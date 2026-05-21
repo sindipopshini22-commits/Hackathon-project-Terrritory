@@ -120,6 +120,32 @@ export function canCreateZone({
 }
 
 /**
+ * Convex hull (Andrew's monotone chain).
+ * Returns the outer boundary points of a set of lat/lng points.
+ */
+export function convexHull(points) {
+  if (points.length < 3) return points
+  const sorted = [...points].sort((a, b) => a.lat - b.lat || a.lng - b.lng)
+  const cross = (O, A, B) =>
+    (A.lng - O.lng) * (B.lat - O.lat) - (A.lat - O.lat) * (B.lng - O.lng)
+  const lower = []
+  for (const p of sorted) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0)
+      lower.pop()
+    lower.push(p)
+  }
+  const upper = []
+  for (const p of [...sorted].reverse()) {
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0)
+      upper.pop()
+    upper.push(p)
+  }
+  lower.pop()
+  upper.pop()
+  return [...lower, ...upper]
+}
+
+/**
  * Ray-casting point-in-polygon test.
  */
 export function pointInPolygon(point, polygon) {

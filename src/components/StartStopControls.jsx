@@ -1,6 +1,6 @@
 import React from 'react'
 
-export default function StartStopControls({ tracking, onStart, onStop, zoneReady, saving }) {
+export default function StartStopControls({ tracking, onStart, onStop, onCreateZone, zoneReady, saving }) {
   if (!tracking) {
     return (
       <button onClick={onStart} style={s.startBtn}>
@@ -15,9 +15,10 @@ export default function StartStopControls({ tracking, onStart, onStop, zoneReady
   }
 
   return (
-    <div style={s.activeRow}>
-      {zoneReady ? (
-        <button onClick={onStop} disabled={saving} style={s.createBtn}>
+    <div style={s.col}>
+      {/* Create zone button — only when zone is ready */}
+      {zoneReady && (
+        <button onClick={onCreateZone} disabled={saving} style={s.createBtn}>
           {saving ? (
             <span style={s.spinner} />
           ) : (
@@ -29,24 +30,33 @@ export default function StartStopControls({ tracking, onStart, onStop, zoneReady
             </>
           )}
         </button>
-      ) : (
-        <div style={s.recordingWrap}>
-          <div style={s.recordingDot} />
-          <span style={s.recordingText}>Duke regjistruar...</span>
-        </div>
       )}
 
-      <button onClick={onStop} style={s.stopBtn}>
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-          <rect x="6" y="6" width="12" height="12" rx="2"/>
-        </svg>
-        <span>STOP</span>
-      </button>
+      {/* Bottom row: recording indicator + stop */}
+      <div style={s.row}>
+        <div style={s.recordingWrap}>
+          <div style={s.recordingDot} />
+          <span style={s.recordingText}>
+            {zoneReady ? 'Zona gati — shtypni butonin!' : 'Duke regjistruar...'}
+          </span>
+        </div>
+        <button onClick={onStop} style={s.stopBtn}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+            <rect x="6" y="6" width="12" height="12" rx="2"/>
+          </svg>
+          <span>STOP</span>
+        </button>
+      </div>
     </div>
   )
 }
 
 const s = {
+  col: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '8px',
+  },
   startBtn: {
     width: '100%',
     height: '60px',
@@ -65,7 +75,6 @@ const s = {
     boxShadow: '0 6px 28px rgba(34,197,94,0.4)',
     animation: 'glowGreen 2.5s ease-in-out infinite',
     fontFamily: "'Barlow Condensed', sans-serif",
-    transition: 'transform 0.1s',
   },
   startIconWrap: {
     width: '32px',
@@ -76,26 +85,44 @@ const s = {
     alignItems: 'center',
     justifyContent: 'center',
   },
-  activeRow: {
+  createBtn: {
+    width: '100%',
+    height: '56px',
+    background: 'linear-gradient(135deg, #38BDF8 0%, #0EA5E9 100%)',
+    color: '#0A0F1E',
+    border: 'none',
+    borderRadius: '14px',
+    fontSize: '17px',
+    fontWeight: 900,
+    letterSpacing: '0.08em',
+    cursor: 'pointer',
     display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
     gap: '10px',
+    boxShadow: '0 6px 28px rgba(56,189,248,0.45)',
+    fontFamily: "'Barlow Condensed', sans-serif",
+    animation: 'glow 1.5s ease-in-out infinite',
+  },
+  row: {
+    display: 'flex',
+    gap: '8px',
     alignItems: 'stretch',
   },
   recordingWrap: {
     flex: 1,
     display: 'flex',
     alignItems: 'center',
-    justifyContent: 'center',
     gap: '10px',
-    background: 'rgba(249,115,22,0.08)',
-    border: '1px solid rgba(249,115,22,0.2)',
-    borderRadius: '14px',
-    padding: '14px',
-    minHeight: '56px',
+    background: 'rgba(255,255,255,0.03)',
+    border: '1px solid rgba(255,255,255,0.06)',
+    borderRadius: '12px',
+    padding: '12px 14px',
+    minHeight: '48px',
   },
   recordingDot: {
-    width: '10px',
-    height: '10px',
+    width: '8px',
+    height: '8px',
     borderRadius: '50%',
     background: '#F97316',
     animation: 'blink 1s ease-in-out infinite',
@@ -103,39 +130,19 @@ const s = {
   },
   recordingText: {
     fontFamily: "'Barlow Condensed', sans-serif",
-    fontSize: '14px',
+    fontSize: '13px',
     fontWeight: 700,
-    color: '#F97316',
-    letterSpacing: '0.06em',
-  },
-  createBtn: {
-    flex: 1,
-    background: 'linear-gradient(135deg, #38BDF8 0%, #0EA5E9 100%)',
-    color: '#0A0F1E',
-    border: 'none',
-    borderRadius: '14px',
-    padding: '14px 16px',
-    fontSize: '15px',
-    fontWeight: 900,
-    letterSpacing: '0.06em',
-    cursor: 'pointer',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: '8px',
-    boxShadow: '0 6px 28px rgba(56,189,248,0.4)',
-    fontFamily: "'Barlow Condensed', sans-serif",
-    animation: 'glow 1.5s ease-in-out infinite',
-    minHeight: '56px',
+    color: '#64748B',
+    letterSpacing: '0.04em',
   },
   stopBtn: {
-    width: '80px',
-    height: '56px',
+    width: '72px',
+    height: '48px',
     background: 'rgba(239,68,68,0.08)',
-    border: '1.5px solid rgba(239,68,68,0.3)',
+    border: '1.5px solid rgba(239,68,68,0.25)',
     color: '#EF4444',
-    borderRadius: '14px',
-    fontSize: '12px',
+    borderRadius: '12px',
+    fontSize: '11px',
     fontWeight: 700,
     letterSpacing: '0.06em',
     cursor: 'pointer',
@@ -143,10 +150,9 @@ const s = {
     flexDirection: 'column',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: '4px',
+    gap: '3px',
     fontFamily: "'Barlow Condensed', sans-serif",
     flexShrink: 0,
-    transition: 'background 0.2s',
   },
   spinner: {
     display: 'inline-block',

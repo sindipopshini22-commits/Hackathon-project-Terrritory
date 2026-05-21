@@ -157,13 +157,12 @@ export default function GamePage() {
     })
   }, [])
 
-  async function handleStop() {
-    if (zoneReady && trackPoints.length >= 10) {
-      await createZone()
-    } else {
-      stopTracking()
-      if (trackPoints.length > 0 && !zoneReady) showNotification('Track u ndal. Nuk u krijua zonë.', 'warning')
-    }
+  function handleStop() {
+    stopTracking()
+  }
+
+  async function handleCreateZone() {
+    await createZone()
   }
 
   async function createZone() {
@@ -336,6 +335,7 @@ export default function GamePage() {
           tracking={tracking}
           onStart={startTracking}
           onStop={handleStop}
+          onCreateZone={handleCreateZone}
           zoneReady={zoneReady}
           saving={saving}
         />

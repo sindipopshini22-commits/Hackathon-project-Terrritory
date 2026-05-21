@@ -1,5 +1,5 @@
 import { supabase } from './supabaseClient.js'
-import { pointInPolygon, getPolygonCenter } from '../utils/geoUtils.js'
+import { pointInPolygon, getPolygonCenter, convexHull } from '../utils/geoUtils.js'
 
 /**
  * Login or create user by username only.
@@ -37,9 +37,12 @@ export async function loginOrCreate(username) {
  * Returns { zone, takenCount }
  */
 export async function saveZone({ userId, points, color }) {
+  // Use convex hull — only the outer boundary, no internal crossing lines
+  const hullPoints = convexHull(points)
+
   const { data, error } = await supabase
     .from('zones')
-    .insert({ user_id: userId, points_json: points, color })
+    .insert({ user_id: userId, points_json: hullPoints, color })
     .select()
     .single()
 
