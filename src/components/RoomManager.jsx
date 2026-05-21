@@ -10,7 +10,12 @@ export default function RoomManager({ user, currentRoomId, onRoomSelect }) {
   const [errorMessage, setErrorMessage] = useState('');
 
   const isMissingTableError = (error) => {
-    return error?.code === 'PGRST205' || error?.message?.includes("Could not find the table");
+    const msg = error?.message || ''
+    return error?.code === 'PGRST205' ||
+           msg.includes("Could not find the table") ||
+           msg.toLowerCase().includes('failed to fetch') ||
+           msg.toLowerCase().includes('networkerror') ||
+           error instanceof TypeError
   };
 
   const getLocalRooms = () => {

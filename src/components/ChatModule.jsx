@@ -30,7 +30,12 @@ export default function ChatModule({ user, roomId, groupId }) {
   };
 
   const isMissingTableError = (error) => {
-    return error?.code === 'PGRST205' || error?.message?.includes("Could not find the table");
+    const msg = error?.message || ''
+    return error?.code === 'PGRST205' ||
+           msg.includes("Could not find the table") ||
+           msg.toLowerCase().includes('failed to fetch') ||
+           msg.toLowerCase().includes('networkerror') ||
+           error instanceof TypeError
   };
 
   const scrollToBottom = () => {

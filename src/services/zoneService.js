@@ -34,15 +34,18 @@ function fromTurfFeature(feature) {
  * Returns the user object.
  */
 function shouldUseLocalAuth(error) {
-  const message = error?.message || ''
+  const message = (error?.message || '').toLowerCase()
   return (
     error instanceof TypeError ||
+    error instanceof NetworkError ||
     !error?.code ||
     error.code === 'PGRST205' ||
-    message.includes('Failed to fetch') ||
-    message.includes('NetworkError') ||
-    message.includes('Load failed') ||
-    message.includes('schema cache')
+    message.includes('failed to fetch') ||
+    message.includes('networkerror') ||
+    message.includes('load failed') ||
+    message.includes('schema cache') ||
+    message.includes('connection refused') ||
+    message.includes('timeout')
   )
 }
 
@@ -60,6 +63,35 @@ function saveLocalUsers(users) {
 
 function createLocalId() {
   return crypto?.randomUUID?.() || `local-${Date.now()}-${Math.random().toString(16).slice(2)}`
+}
+
+function getRoomKey(roomId) {
+  return roomId || 'global'
+}
+
+function getLocalZones(roomId) {
+  try {
+    return JSON.parse(localStorage.getItem(`territory_zones_${getRoomKey(roomId)}`) || '[]')
+  } catch {
+    return []
+  }
+}
+
+function saveLocalZones(roomId, zones) {
+  localStorage.setItem(`territory_zones_${getRoomKey(roomId)}`, JSON.stringify(zones))
+}
+
+function attachLocalUserInfo(zones) {
+  const users = getLocalUsers()
+  return zones.map((zone) => {
+    const localUser = users.find((user) => user.id === zone.user_id)
+    return {
+      ...zone,
+      username: zone.username || localUser?.username || '',
+      gender: zone.gender || localUser?.gender || 'male',
+      users: zone.users || (localUser ? { username: localUser.username, color: localUser.color, gender: localUser.gender } : undefined),
+    }
+  })
 }
 
 export async function checkUserExists(username) {
@@ -167,7 +199,22 @@ export async function saveZone({ userId, roomId, points, color }) {
   }
 
   const { data: existingZones, error: fetchError } = await existingQuery
-  if (fetchError) throw fetchError
+  if (fetchError) {
+    if (!shouldUseLocalAuth(fetchError)) throw fetchError
+    const localUser = getLocalUsers().find((user) => user.id === userId)
+    const zone = {
+      id: createLocalId(),
+      user_id: userId,
+      room_id: roomId || null,
+      points_json: hullPoints,
+      color,
+      created_at: new Date().toISOString(),
+      username: localUser?.username || '',
+      gender: localUser?.gender || 'male',
+    }
+    saveLocalZones(roomId, [zone, ...getLocalZones(roomId)])
+    return { zone, takenCount: 0 }
+  }
 
   const ownZonesToDelete = []
   let takenCount = 0
@@ -239,7 +286,10 @@ export async function saveZone({ userId, roomId, points, color }) {
 export async function migrateAllZones() {
   const { data: allZones, error } = await supabase
     .from('zones').select('id, user_id, points_json, color')
-  if (error) throw error
+  if (error) {
+    if (shouldUseLocalAuth(error)) return { migrated: 0 }
+    throw error
+  }
   if (!allZones?.length) return { migrated: 0 }
 
   // Group by user
@@ -295,7 +345,10 @@ export async function loadAllZones(roomId) {
 
   const { data, error } = await query
 
-  if (error) throw error
+  if (error) {
+    if (!shouldUseLocalAuth(error)) throw error
+    return attachLocalUserInfo(getLocalZones(roomId))
+  }
   return (data || []).map((z) => ({
     ...z,
     username: z.users?.username || '',
@@ -319,7 +372,25 @@ export async function loadLeaderboard(roomId) {
 
   const { data, error } = await query
 
-  if (error) throw error
+  if (error) {
+    if (!shouldUseLocalAuth(error)) throw error
+    const map = {}
+    for (const row of attachLocalUserInfo(getLocalZones(roomId))) {
+      const uid = row.user_id
+      if (!map[uid]) {
+        map[uid] = {
+          user_id: uid,
+          username: row.username || 'Unknown',
+          color: row.color,
+          zone_count: 0,
+          total_area: 0,
+        }
+      }
+      map[uid].zone_count++
+      map[uid].total_area += calculatePolygonArea(row.points_json || [])
+    }
+    return Object.values(map).sort((a, b) => b.total_area - a.total_area)
+  }
 
   const map = {}
   for (const row of data || []) {

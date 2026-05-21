@@ -452,6 +452,54 @@ a {
   padding: 20px;
 }
 
+.invite-member {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.invite-member input {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.invite-member input::placeholder {
+  color: var(--text-dim);
+}
+
+.invite-member button {
+  background: var(--surface3);
+  color: var(--text);
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 14px;
+  transition: all 0.2s;
+}
+
+.invite-member button:hover:not(:disabled) {
+  background: var(--green);
+  color: white;
+}
+
+.invite-member button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.invite-member .group-error {
+  margin-top: 4px;
+}
 
 .spin { animation: spin 1s linear infinite; }
 
