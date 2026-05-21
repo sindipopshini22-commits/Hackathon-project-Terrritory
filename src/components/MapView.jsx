@@ -35,6 +35,7 @@ const MapView = forwardRef(function MapView({ zones = [], trackPoints = [], user
   const markersRef = useRef({ gps: null })
   const polylineRef = useRef(null)
   const zoneLayersRef = useRef([])
+  const otherPlayersRef = useRef({})
 
   // Expose imperative methods
   useImperativeHandle(ref, () => ({
@@ -76,6 +77,35 @@ const MapView = forwardRef(function MapView({ zones = [], trackPoints = [], user
     },
     centerOn(lat, lng, zoom = 16) {
       mapRef.current?.setView([lat, lng], zoom, { animate: true })
+    },
+    updateOtherPlayer(userId, lat, lng, color, username) {
+      if (!mapRef.current) return
+      const pos = [lat, lng]
+      if (otherPlayersRef.current[userId]) {
+        otherPlayersRef.current[userId].setLatLng(pos)
+      } else {
+        const icon = L.divIcon({
+          className: '',
+          html: `
+            <div style="position:relative;width:32px;height:32px;display:flex;align-items:center;justify-content:center;">
+              <div style="position:absolute;inset:0;border-radius:50%;background:${color};opacity:0.2;animation:pulse-ring 2s ease-out infinite;"></div>
+              <div style="width:16px;height:16px;border-radius:50%;background:${color};border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.4);"></div>
+            </div>
+          `,
+          iconSize: [32, 32],
+          iconAnchor: [16, 16],
+        })
+        const marker = L.marker(pos, { icon, zIndexOffset: 900 })
+          .addTo(mapRef.current)
+          .bindTooltip(username, { permanent: false, direction: 'top', offset: [0, -16] })
+        otherPlayersRef.current[userId] = marker
+      }
+    },
+    removeOtherPlayer(userId) {
+      if (otherPlayersRef.current[userId]) {
+        otherPlayersRef.current[userId].remove()
+        delete otherPlayersRef.current[userId]
+      }
     },
   }))
 

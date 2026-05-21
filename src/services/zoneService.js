@@ -1,4 +1,5 @@
 import { supabase } from './supabaseClient.js'
+import { pointInPolygon, getPolygonCenter } from '../utils/geoUtils.js'
 
 /**
  * Login or create user by username only.
@@ -32,21 +33,37 @@ export async function loginOrCreate(username) {
 }
 
 /**
- * Save a zone to the database.
+ * Save a zone and take over any overlapping enemy zones.
+ * Returns { zone, takenCount }
  */
 export async function saveZone({ userId, points, color }) {
   const { data, error } = await supabase
     .from('zones')
-    .insert({
-      user_id: userId,
-      points_json: points,
-      color,
-    })
+    .insert({ user_id: userId, points_json: points, color })
     .select()
     .single()
 
   if (error) throw error
-  return data
+
+  // Check for zone takeover — find other users' zones whose center falls inside new zone
+  const { data: others } = await supabase
+    .from('zones')
+    .select('id, points_json')
+    .neq('user_id', userId)
+
+  let takenCount = 0
+  if (others && others.length > 0) {
+    const takenIds = others
+      .filter((z) => z.points_json && pointInPolygon(getPolygonCenter(z.points_json), points))
+      .map((z) => z.id)
+
+    if (takenIds.length > 0) {
+      await supabase.from('zones').update({ user_id: userId, color }).in('id', takenIds)
+      takenCount = takenIds.length
+    }
+  }
+
+  return { zone: data, takenCount }
 }
 
 /**

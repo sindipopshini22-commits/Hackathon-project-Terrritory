@@ -5,6 +5,7 @@ import StartStopControls from '../components/StartStopControls.jsx'
 import UserBadge from '../components/UserBadge.jsx'
 import { startGPSTracking } from '../services/gpsService.js'
 import { saveZone, loadAllZones } from '../services/zoneService.js'
+import { supabase } from '../services/supabaseClient.js'
 import {
   calculateTotalDistance,
   calculateSpeedKmH,
@@ -29,6 +30,7 @@ export default function GamePage() {
   const startTimeRef = useRef(null)
   const timerRef = useRef(null)
   const lastPointRef = useRef(null)
+  const channelRef = useRef(null)
 
   const [tracking, setTracking] = useState(false)
   const [gpsStatus, setGpsStatus] = useState('idle')
@@ -46,6 +48,33 @@ export default function GamePage() {
   useEffect(() => {
     if (!user) { navigate('/'); return }
     loadAllZones().then(setZones).catch((e) => console.error('Gabim zones:', e))
+
+    // Subscribe to real-time player positions
+    const timeouts = {}
+    const channel = supabase
+      .channel('player-positions')
+      .on('broadcast', { event: 'position' }, ({ payload }) => {
+        if (!payload || payload.user_id === user.id) return
+        mapRef.current?.updateOtherPlayer(payload.user_id, payload.lat, payload.lng, payload.color, payload.username)
+        // Remove marker if no update in 20s
+        clearTimeout(timeouts[payload.user_id])
+        timeouts[payload.user_id] = setTimeout(() => {
+          mapRef.current?.removeOtherPlayer(payload.user_id)
+        }, 20000)
+      })
+      .on('broadcast', { event: 'leave' }, ({ payload }) => {
+        if (payload?.user_id) {
+          clearTimeout(timeouts[payload.user_id])
+          mapRef.current?.removeOtherPlayer(payload.user_id)
+        }
+      })
+      .subscribe()
+
+    channelRef.current = channel
+    return () => {
+      Object.values(timeouts).forEach(clearTimeout)
+      supabase.removeChannel(channel)
+    }
   }, [])
 
   useEffect(() => {
@@ -91,6 +120,7 @@ export default function GamePage() {
     setTracking(false)
     setGpsStatus('idle')
     mapRef.current?.clearTrack()
+    channelRef.current?.send({ type: 'broadcast', event: 'leave', payload: { user_id: user.id } })
   }
 
   const handleGPSPoint = useCallback((rawPoint) => {
@@ -111,6 +141,12 @@ export default function GamePage() {
       mapRef.current?.updateGPSMarker(rawPoint.lat, rawPoint.lng)
       mapRef.current?.updateTrack(newPoints)
       if (newPoints.length === 1) mapRef.current?.centerOn(rawPoint.lat, rawPoint.lng, 17)
+
+      // Broadcast position to other players
+      channelRef.current?.send({
+        type: 'broadcast', event: 'position',
+        payload: { user_id: user.id, username: user.username, color: user.color, lat: rawPoint.lat, lng: rawPoint.lng },
+      })
       const dist = calculateTotalDistance(newPoints)
       setTotalDistance(dist)
       if (newPoints.length >= 5) {
@@ -134,10 +170,14 @@ export default function GamePage() {
     if (saving) return
     setSaving(true)
     try {
-      const newZone = await saveZone({ userId: user.id, points: trackPoints, color: user.color })
-      setZones((prev) => [...prev, newZone])
+      const { zone, takenCount } = await saveZone({ userId: user.id, points: trackPoints, color: user.color })
+      const fresh = await loadAllZones()
+      setZones(fresh)
       stopTracking()
-      showNotification('Zona u krijua me sukses!', 'success', 5000)
+      const msg = takenCount > 0
+        ? `Zona u krijua! Morët ${takenCount} zonë nga kundërshtarët! 🔥`
+        : 'Zona u krijua me sukses!'
+      showNotification(msg, 'success', 5000)
     } catch (err) {
       showNotification('Gabim gjatë ruajtjes: ' + (err.message || 'Kontrollo lidhjen.'), 'error', 6000)
     } finally {

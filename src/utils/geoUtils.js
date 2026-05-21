@@ -120,6 +120,31 @@ export function canCreateZone({
 }
 
 /**
+ * Ray-casting point-in-polygon test.
+ */
+export function pointInPolygon(point, polygon) {
+  let inside = false
+  const x = point.lat, y = point.lng
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const xi = polygon[i].lat, yi = polygon[i].lng
+    const xj = polygon[j].lat, yj = polygon[j].lng
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) {
+      inside = !inside
+    }
+  }
+  return inside
+}
+
+/**
+ * Centroid of a polygon.
+ */
+export function getPolygonCenter(points) {
+  const lat = points.reduce((s, p) => s + p.lat, 0) / points.length
+  const lng = points.reduce((s, p) => s + p.lng, 0) / points.length
+  return { lat, lng }
+}
+
+/**
  * Format meters to display string.
  */
 export function formatDistance(meters) {
