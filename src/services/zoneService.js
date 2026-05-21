@@ -33,40 +33,93 @@ function fromTurfFeature(feature) {
  * Login or create user by username only.
  * Returns the user object.
  */
+function isNetworkError(error) {
+  return error?.message?.includes('Failed to fetch') || error instanceof TypeError
+}
+
+function getLocalUsers() {
+  try {
+    return JSON.parse(localStorage.getItem('territory_local_users') || '[]')
+  } catch {
+    return []
+  }
+}
+
+function saveLocalUsers(users) {
+  localStorage.setItem('territory_local_users', JSON.stringify(users))
+}
+
+function createLocalId() {
+  return crypto?.randomUUID?.() || `local-${Date.now()}-${Math.random().toString(16).slice(2)}`
+}
+
 export async function checkUserExists(username) {
   const lower = username.trim().toLowerCase()
-  const { data } = await supabase
-    .from('users')
-    .select('id')
-    .eq('username', lower)
-    .maybeSingle()
-  return !!data
+  try {
+    const { data, error } = await supabase
+      .from('users')
+      .select('id')
+      .eq('username', lower)
+      .maybeSingle()
+    if (error) throw error
+    return !!data
+  } catch (error) {
+    if (!isNetworkError(error)) throw error
+    return getLocalUsers().some((user) => user.username === lower)
+  }
 }
 
 export async function registerUser(username, gender, pin) {
   const lower = username.trim().toLowerCase()
   if (!lower) throw new Error('Username nuk mund të jetë bosh.')
   const color = generateColor(lower)
-  const { data, error } = await supabase
-    .from('users')
-    .insert({ username: lower, color, gender, pin })
-    .select()
-    .single()
-  if (error) throw error
-  return data
+  try {
+    const { data, error } = await supabase
+      .from('users')
+      .insert({ username: lower, color, gender, pin })
+      .select()
+      .single()
+    if (error) throw error
+    return data
+  } catch (error) {
+    if (!isNetworkError(error)) throw error
+    const users = getLocalUsers()
+    if (users.some((user) => user.username === lower)) {
+      throw new Error('Ky username ekziston tashmë.')
+    }
+    const localUser = {
+      id: createLocalId(),
+      username: lower,
+      color,
+      gender,
+      pin,
+      created_at: new Date().toISOString(),
+      isLocal: true,
+    }
+    saveLocalUsers([...users, localUser])
+    return localUser
+  }
 }
 
 export async function loginUser(username, pin) {
   const lower = username.trim().toLowerCase()
-  const { data, error } = await supabase
-    .from('users')
-    .select('*')
-    .eq('username', lower)
-    .maybeSingle()
-  if (error) throw error
-  if (!data) throw new Error('Ky username nuk ekziston.')
-  if (data.pin !== pin) throw new Error('PIN i gabuar.')
-  return data
+  try {
+    const { data, error } = await supabase
+      .from('users')
+      .select('*')
+      .eq('username', lower)
+      .maybeSingle()
+    if (error) throw error
+    if (!data) throw new Error('Ky username nuk ekziston.')
+    if (data.pin !== pin) throw new Error('PIN i gabuar.')
+    return data
+  } catch (error) {
+    if (!isNetworkError(error)) throw error
+    const localUser = getLocalUsers().find((user) => user.username === lower)
+    if (!localUser) throw new Error('Ky username nuk ekziston në këtë pajisje.')
+    if (localUser.pin !== pin) throw new Error('PIN i gabuar.')
+    return localUser
+  }
 }
 
 /**
