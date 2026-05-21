@@ -3,8 +3,9 @@ import { useNavigate } from 'react-router-dom'
 import MapView from '../components/MapView.jsx'
 import StartStopControls from '../components/StartStopControls.jsx'
 import UserBadge from '../components/UserBadge.jsx'
+import MiniLeaderboard from '../components/MiniLeaderboard.jsx'
 import { startGPSTracking } from '../services/gpsService.js'
-import { saveZone, loadAllZones } from '../services/zoneService.js'
+import { saveZone, loadAllZones, loadLeaderboard } from '../services/zoneService.js'
 import { supabase } from '../services/supabaseClient.js'
 import {
   calculateTotalDistance,
@@ -44,10 +45,12 @@ export default function GamePage() {
   const [notification, setNotification] = useState(null)
   const [zoneReady, setZoneReady] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [leaderboard, setLeaderboard] = useState([])
 
   useEffect(() => {
     if (!user) { navigate('/'); return }
     loadAllZones().then(setZones).catch((e) => console.error('Gabim zones:', e))
+    loadLeaderboard().then(setLeaderboard).catch(() => {})
 
     // Subscribe to real-time player positions
     const timeouts = {}
@@ -170,8 +173,9 @@ export default function GamePage() {
     setSaving(true)
     try {
       const { zone, takenCount } = await saveZone({ userId: user.id, points: trackPoints, color: user.color })
-      const fresh = await loadAllZones()
+      const [fresh, lb] = await Promise.all([loadAllZones(), loadLeaderboard()])
       setZones(fresh)
+      setLeaderboard(lb)
       stopTracking()
       const msg = takenCount > 0
         ? `Zona u krijua! Morët ${takenCount} zonë nga kundërshtarët! 🔥`
@@ -220,12 +224,6 @@ export default function GamePage() {
           )}
         </div>
         <div style={s.headerRight}>
-          <button onClick={() => navigate('/leaderboard')} style={s.iconBtn} title="Leaderboard">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <rect x="18" y="3" width="4" height="18"/><rect x="10" y="8" width="4" height="13"/>
-              <rect x="2" y="13" width="4" height="8"/>
-            </svg>
-          </button>
           <button onClick={logout} style={{ ...s.iconBtn, ...s.iconBtnRed }} title="Dil">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
@@ -266,6 +264,13 @@ export default function GamePage() {
             <span style={s.errorText}>{gpsError}</span>
           </div>
         )}
+
+        {/* Mini leaderboard */}
+        <MiniLeaderboard
+          entries={leaderboard}
+          currentUserId={user?.id}
+          onViewAll={() => navigate('/leaderboard')}
+        />
 
         {/* Zone count badge */}
         {zones.length > 0 && (
