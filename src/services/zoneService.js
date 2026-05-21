@@ -1,5 +1,6 @@
+import polygonClipping from 'polygon-clipping'
 import { supabase } from './supabaseClient.js'
-import { pointInPolygon, getPolygonCenter, convexHull, calculatePolygonArea } from '../utils/geoUtils.js'
+import { convexHull, calculatePolygonArea, toClipPoly, fromClipPolyAll } from '../utils/geoUtils.js'
 
 /**
  * Login or create user by username only.
@@ -43,40 +44,88 @@ export async function loginUser(username, pin) {
 
 /**dmskadmakd */
 /**
- * Save a zone and take over any overlapping enemy zones.
+ * Save a zone:
+ * 1. Union new zone with all existing zones of this user → merged territory
+ * 2. Clip overlapping zones of other users (subtract merged territory from theirs)
+ * 3. Replace user's old zones with the merged result
  * Returns { zone, takenCount }
  */
 export async function saveZone({ userId, points, color }) {
-  // Use convex hull — only the outer boundary, no internal crossing lines
   const hullPoints = convexHull(points)
+  const newPoly = toClipPoly(hullPoints)
+  if (!newPoly) throw new Error('Zona është shumë e vogël.')
 
-  const { data, error } = await supabase
-    .from('zones')
-    .insert({ user_id: userId, points_json: hullPoints, color })
-    .select()
-    .single()
+  // 1. Load all existing zones for this user
+  const { data: myZones } = await supabase
+    .from('zones').select('id, points_json').eq('user_id', userId)
 
-  if (error) throw error
+  // 2. Union: merge new zone with all existing user zones into one territory
+  const allMyPolys = [
+    newPoly,
+    ...(myZones || []).map((z) => toClipPoly(z.points_json)).filter(Boolean),
+  ]
+  let mergedTerritory
+  try {
+    mergedTerritory = polygonClipping.union(...allMyPolys)
+  } catch {
+    mergedTerritory = [newPoly[0]]
+  }
+  if (!mergedTerritory || !mergedTerritory.length) throw new Error('Gabim gjatë bashkimit të zonave.')
 
-  // Check for zone takeover — find other users' zones whose center falls inside new zone
+  // 3. Clip other users' zones that overlap with the merged territory
   const { data: others } = await supabase
-    .from('zones')
-    .select('id, points_json')
-    .neq('user_id', userId)
+    .from('zones').select('id, points_json, user_id, color').neq('user_id', userId)
 
   let takenCount = 0
-  if (others && others.length > 0) {
-    const takenIds = others
-      .filter((z) => z.points_json && pointInPolygon(getPolygonCenter(z.points_json), points))
-      .map((z) => z.id)
+  for (const zone of others || []) {
+    const zonePoly = toClipPoly(zone.points_json)
+    if (!zonePoly) continue
 
-    if (takenIds.length > 0) {
-      await supabase.from('zones').update({ user_id: userId, color }).in('id', takenIds)
-      takenCount = takenIds.length
+    let hasOverlap = false
+    let remaining = null
+    try {
+      const intersection = polygonClipping.intersection(mergedTerritory, zonePoly)
+      if (!intersection || !intersection.length) continue
+      hasOverlap = true
+      remaining = polygonClipping.difference(zonePoly, mergedTerritory)
+    } catch {
+      continue
+    }
+
+    if (!hasOverlap) continue
+
+    // Delete their existing zone row
+    await supabase.from('zones').delete().eq('id', zone.id)
+    takenCount++
+
+    // Re-insert what remains of their zone (may be multiple disconnected pieces)
+    if (remaining && remaining.length) {
+      const pieces = fromClipPolyAll(remaining)
+      for (const pts of pieces) {
+        if (pts.length < 3) continue
+        await supabase.from('zones').insert({
+          user_id: zone.user_id,
+          points_json: pts,
+          color: zone.color,
+        })
+      }
     }
   }
 
-  return { zone: data, takenCount }
+  // 4. Delete user's old zone rows, insert merged territory pieces
+  const oldIds = (myZones || []).map((z) => z.id)
+  if (oldIds.length) await supabase.from('zones').delete().in('id', oldIds)
+
+  let firstZone = null
+  for (const poly of mergedTerritory) {
+    const pts = fromClipPolyAll([poly])[0]
+    if (!pts || pts.length < 3) continue
+    const { data, error } = await supabase
+      .from('zones').insert({ user_id: userId, points_json: pts, color }).select().single()
+    if (!error && !firstZone) firstZone = data
+  }
+
+  return { zone: firstZone, takenCount }
 }
 
 /**

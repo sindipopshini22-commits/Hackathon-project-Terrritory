@@ -211,3 +211,33 @@ export function formatElapsed(ms) {
   const sec = totalSec % 60
   return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`
 }
+
+/**
+ * Convert {lat, lng}[] to polygon-clipping MultiPolygon format: [ [ [[lng,lat],...] ] ]
+ */
+export function toClipPoly(points) {
+  if (!points || points.length < 3) return null
+  const ring = points.map((p) => [p.lng, p.lat])
+  // Ensure ring is closed
+  if (ring[0][0] !== ring[ring.length - 1][0] || ring[0][1] !== ring[ring.length - 1][1]) {
+    ring.push([ring[0][0], ring[0][1]])
+  }
+  return [[ring]] // MultiPolygon: [ Polygon: [ outerRing ] ]
+}
+
+/**
+ * Convert polygon-clipping MultiPolygon result back to an array of {lat, lng}[] point arrays.
+ * Each element of the returned array is one disconnected polygon piece.
+ */
+export function fromClipPolyAll(multiPoly) {
+  if (!multiPoly || !multiPoly.length) return []
+  return multiPoly
+    .map((polygon) => {
+      const ring = polygon[0] // outer ring only; ignore holes
+      const isClosed =
+        ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1]
+      const pts = isClosed ? ring.slice(0, -1) : ring
+      return pts.map(([lng, lat]) => ({ lat, lng }))
+    })
+    .filter((pts) => pts.length >= 3)
+}
