@@ -74,6 +74,8 @@ export async function loginUser(username, pin) {
  * - Same user zones that overlap → union (merge into one)
  * - Other users' zones that overlap → difference (clip their zone)
  * - No overlap anywhere → new separate zone
+ *
+ * Zone is ALWAYS created at the end, even if merging/clipping partially fails.
  */
 export async function saveZone({ userId, points, color }) {
   const hullPoints = convexHull(points)
@@ -85,27 +87,27 @@ export async function saveZone({ userId, points, color }) {
     .from('zones').select('*')
   if (fetchError) throw fetchError
 
-  const ownZonesToDelete = [] // ids of own zones merged into newZonePoly
+  const ownZonesToDelete = []
   let takenCount = 0
 
   for (const oldZone of existingZones || []) {
     const oldPoly = toTurfPoly(oldZone.points_json)
     if (!oldPoly) continue
 
-    // Skip if no intersection
     let intersects = false
     try { intersects = turf.booleanIntersects(newZonePoly, oldPoly) } catch { continue }
     if (!intersects) continue
 
     if (oldZone.user_id === userId) {
-      // ── SAME USER: union (merge old zone into the new one) ──
+      // ── SAME USER: union — merge old zone into the new one ──
       try {
         const merged = turf.union(turf.featureCollection([newZonePoly, oldPoly]))
-        if (merged) {
+        // Only accept Polygon result (truly overlapping). MultiPolygon means they just touch.
+        if (merged?.geometry?.type === 'Polygon') {
           newZonePoly = merged
           ownZonesToDelete.push(oldZone.id)
         }
-      } catch { /* skip if union fails for this pair */ }
+      } catch { /* skip this pair silently */ }
 
     } else {
       // ── OTHER USER: clip their zone ──
@@ -113,10 +115,9 @@ export async function saveZone({ userId, points, color }) {
       try { clipped = turf.difference(turf.featureCollection([oldPoly, newZonePoly])) } catch { continue }
 
       const { error: delErr } = await supabase.from('zones').delete().eq('id', oldZone.id)
-      if (delErr) continue // RLS blocked — skip silently
+      if (delErr) continue // RLS blocked — skip without crashing
       takenCount++
 
-      // Re-insert whatever remains of their zone
       if (clipped) {
         for (const pts of fromTurfFeature(clipped)) {
           await supabase.from('zones').insert({ user_id: oldZone.user_id, points_json: pts, color: oldZone.color })
@@ -125,20 +126,28 @@ export async function saveZone({ userId, points, color }) {
     }
   }
 
-  // Delete own old zones that were merged
+  // Delete own merged zones — if DELETE is blocked by RLS, skip merging but still create new zone
   if (ownZonesToDelete.length > 0) {
     const { error: delErr } = await supabase.from('zones').delete().in('id', ownZonesToDelete)
-    if (delErr) throw new Error('Nuk u fshihen zonat e vjetra. Ekzekuto në Supabase SQL Editor: CREATE POLICY "delete_zones" ON zones FOR DELETE USING (true);')
+    if (delErr) {
+      // RLS missing: can't delete old zones, so don't merge — just create new zone separately
+      // Fix: run in Supabase SQL Editor: CREATE POLICY "delete_zones" ON zones FOR DELETE USING (true);
+      newZonePoly = toTurfPoly(hullPoints) // reset to just the new zone (no merge)
+    }
   }
 
-  // Insert the new (possibly merged) zone — one row per disconnected piece
+  // Always insert the new (possibly merged) zone
+  const piecesToInsert = fromTurfFeature(newZonePoly)
+  if (!piecesToInsert.length) throw new Error('Zona ka të dhëna të pavlefshme.')
+
   let firstZone = null
-  for (const pts of fromTurfFeature(newZonePoly)) {
+  for (const pts of piecesToInsert) {
     const { data, error } = await supabase
       .from('zones').insert({ user_id: userId, points_json: pts, color }).select().single()
     if (!error && !firstZone) firstZone = data
   }
 
+  if (!firstZone) throw new Error('Gabim gjatë ruajtjes. Kontrollo lidhjen me Supabase.')
   return { zone: firstZone, takenCount }
 }
 

@@ -125,7 +125,8 @@ export function canCreateZone({
  */
 export function convexHull(points) {
   if (points.length < 3) return points
-  const sorted = [...points].sort((a, b) => a.lat - b.lat || a.lng - b.lng)
+  // Sort by longitude (x) first, then latitude (y) — required for Andrew's monotone chain
+  const sorted = [...points].sort((a, b) => a.lng - b.lng || a.lat - b.lat)
   const cross = (O, A, B) =>
     (A.lng - O.lng) * (B.lat - O.lat) - (A.lat - O.lat) * (B.lng - O.lng)
   const lower = []
