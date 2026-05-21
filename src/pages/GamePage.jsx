@@ -1,0 +1,613 @@
+import React, { useState, useEffect, useRef, useCallback } from 'react'
+import { useNavigate } from 'react-router-dom'
+import MapView from '../components/MapView.jsx'
+import StartStopControls from '../components/StartStopControls.jsx'
+import UserBadge from '../components/UserBadge.jsx'
+import { startGPSTracking } from '../services/gpsService.js'
+import { saveZone, loadAllZones } from '../services/zoneService.js'
+import {
+  calculateTotalDistance,
+  calculateSpeedKmH,
+  getMovementType,
+  shouldAddPoint,
+  isLoopClosed,
+  canCreateZone,
+  formatDistance,
+  formatElapsed,
+  MOVEMENT_LABELS,
+  MOVEMENT_COLORS,
+} from '../utils/geoUtils.js'
+
+export default function GamePage() {
+  const navigate = useNavigate()
+  const user = (() => {
+    try { return JSON.parse(localStorage.getItem('territory_user')) } catch { return null }
+  })()
+
+  const mapRef = useRef(null)
+  const stopGPSRef = useRef(null)
+  const startTimeRef = useRef(null)
+  const timerRef = useRef(null)
+  const lastPointRef = useRef(null)
+
+  const [tracking, setTracking] = useState(false)
+  const [gpsStatus, setGpsStatus] = useState('idle')
+  const [gpsError, setGpsError] = useState('')
+  const [trackPoints, setTrackPoints] = useState([])
+  const [zones, setZones] = useState([])
+  const [totalDistance, setTotalDistance] = useState(0)
+  const [elapsed, setElapsed] = useState(0)
+  const [currentSpeed, setCurrentSpeed] = useState(null)
+  const [movementType, setMovementType] = useState('unknown')
+  const [notification, setNotification] = useState(null)
+  const [zoneReady, setZoneReady] = useState(false)
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    if (!user) { navigate('/'); return }
+    loadAllZones().then(setZones).catch((e) => console.error('Gabim zones:', e))
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      stopGPSRef.current?.()
+      clearInterval(timerRef.current)
+    }
+  }, [])
+
+  function showNotification(text, type = 'info', duration = 4000) {
+    setNotification({ text, type })
+    setTimeout(() => setNotification(null), duration)
+  }
+
+  function startTracking() {
+    setTrackPoints([])
+    setTotalDistance(0)
+    setElapsed(0)
+    setCurrentSpeed(null)
+    setMovementType('unknown')
+    setZoneReady(false)
+    lastPointRef.current = null
+    setGpsError('')
+    setTracking(true)
+    startTimeRef.current = Date.now()
+    timerRef.current = setInterval(() => setElapsed(Date.now() - startTimeRef.current), 1000)
+    stopGPSRef.current = startGPSTracking({
+      onStatus: setGpsStatus,
+      onError: (msg) => {
+        setGpsError(msg)
+        setGpsStatus('error')
+        stopTracking()
+        showNotification(msg, 'error', 6000)
+      },
+      onPoint: handleGPSPoint,
+    })
+  }
+
+  function stopTracking() {
+    stopGPSRef.current?.()
+    stopGPSRef.current = null
+    clearInterval(timerRef.current)
+    setTracking(false)
+    setGpsStatus('idle')
+    mapRef.current?.clearTrack()
+  }
+
+  const handleGPSPoint = useCallback((rawPoint) => {
+    setTrackPoints((prev) => {
+      const lastPoint = lastPointRef.current
+      const elapsedMs = Date.now() - (startTimeRef.current || Date.now())
+      let speed = null
+      if (lastPoint) speed = calculateSpeedKmH(lastPoint, rawPoint)
+      setCurrentSpeed(speed)
+      setMovementType(getMovementType(speed))
+      const { add } = shouldAddPoint(rawPoint, lastPoint, speed)
+      if (!add) {
+        mapRef.current?.updateGPSMarker(rawPoint.lat, rawPoint.lng)
+        return prev
+      }
+      const newPoints = [...prev, rawPoint]
+      lastPointRef.current = rawPoint
+      mapRef.current?.updateGPSMarker(rawPoint.lat, rawPoint.lng)
+      mapRef.current?.updateTrack(newPoints)
+      if (newPoints.length === 1) mapRef.current?.centerOn(rawPoint.lat, rawPoint.lng, 17)
+      const dist = calculateTotalDistance(newPoints)
+      setTotalDistance(dist)
+      if (newPoints.length >= 10) {
+        const { canCreate } = canCreateZone({ points: newPoints, elapsedMs, totalDistanceM: dist, currentPoint: rawPoint, speedKmH: speed })
+        setZoneReady(canCreate)
+      }
+      return newPoints
+    })
+  }, [])
+
+  async function handleStop() {
+    if (zoneReady && trackPoints.length >= 10) {
+      await createZone()
+    } else {
+      stopTracking()
+      if (trackPoints.length > 0 && !zoneReady) showNotification('Track u ndal. Nuk u krijua zonë.', 'warning')
+    }
+  }
+
+  async function createZone() {
+    if (saving) return
+    setSaving(true)
+    try {
+      const newZone = await saveZone({ userId: user.id, points: trackPoints, color: user.color })
+      setZones((prev) => [...prev, newZone])
+      stopTracking()
+      showNotification('Zona u krijua me sukses!', 'success', 5000)
+    } catch (err) {
+      showNotification('Gabim gjatë ruajtjes: ' + (err.message || 'Kontrollo lidhjen.'), 'error', 6000)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  function logout() {
+    localStorage.removeItem('territory_user')
+    navigate('/')
+  }
+
+  const speedDisplay = currentSpeed !== null ? `${currentSpeed.toFixed(1)}` : '—'
+  const mLabel = MOVEMENT_LABELS[movementType] || '—'
+  const mColor = MOVEMENT_COLORS[movementType] || '#94A3B8'
+
+  const gpsInfo = {
+    idle: { text: 'Gati', color: '#475569', dot: false },
+    acquiring: { text: 'Gjej GPS...', color: '#F97316', dot: true },
+    active: { text: 'GPS Aktiv', color: '#22C55E', dot: true },
+    error: { text: 'Gabim', color: '#EF4444', dot: false },
+  }[gpsStatus] || { text: '—', color: '#475569', dot: false }
+
+  return (
+    <div style={s.root}>
+      {/* Header */}
+      <div style={s.header}>
+        <UserBadge user={user} />
+        <div style={s.gpsChip}>
+          <div style={{
+            ...s.gpsDot,
+            background: gpsInfo.color,
+            animation: gpsInfo.dot ? 'blink 1.8s ease-in-out infinite' : 'none',
+          }} />
+          <span style={{ ...s.gpsText, color: gpsInfo.color }}>{gpsInfo.text}</span>
+          {currentSpeed !== null && (
+            <>
+              <div style={s.dividerLine} />
+              <span style={{ ...s.gpsText, color: mColor }}>{speedDisplay} km/h</span>
+            </>
+          )}
+        </div>
+        <div style={s.headerRight}>
+          <button onClick={() => navigate('/leaderboard')} style={s.iconBtn} title="Leaderboard">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <rect x="18" y="3" width="4" height="18"/><rect x="10" y="8" width="4" height="13"/>
+              <rect x="2" y="13" width="4" height="8"/>
+            </svg>
+          </button>
+          <button onClick={logout} style={{ ...s.iconBtn, ...s.iconBtnRed }} title="Dil">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+              <polyline points="16 17 21 12 16 7"/>
+              <line x1="21" y1="12" x2="9" y2="12"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      {/* Map */}
+      <div style={s.mapWrap}>
+        <MapView ref={mapRef} zones={zones} userColor={user?.color || '#38BDF8'} />
+
+        {/* Notification */}
+        {notification && (
+          <div style={{
+            ...s.notification,
+            background: notification.type === 'success'
+              ? 'linear-gradient(135deg, rgba(34,197,94,0.97), rgba(22,163,74,0.97))'
+              : notification.type === 'error'
+              ? 'linear-gradient(135deg, rgba(239,68,68,0.97), rgba(185,28,28,0.97))'
+              : notification.type === 'warning'
+              ? 'linear-gradient(135deg, rgba(249,115,22,0.97), rgba(194,65,12,0.97))'
+              : 'linear-gradient(135deg, rgba(56,189,248,0.97), rgba(14,165,233,0.97))',
+          }}>
+            <span style={s.notifIcon}>
+              {notification.type === 'success' ? '✓' : notification.type === 'error' ? '✕' : notification.type === 'warning' ? '!' : 'i'}
+            </span>
+            {notification.text}
+          </div>
+        )}
+
+        {/* GPS Error */}
+        {gpsError && !tracking && (
+          <div style={s.errorOverlay}>
+            <span style={{ fontSize: '20px' }}>📡</span>
+            <span style={s.errorText}>{gpsError}</span>
+          </div>
+        )}
+
+        {/* Zone count badge */}
+        {zones.length > 0 && (
+          <div style={s.zoneBadge}>
+            <span style={s.zoneBadgeNum}>{zones.length}</span>
+            <span style={s.zoneBadgeLabel}>zona</span>
+          </div>
+        )}
+      </div>
+
+      {/* Bottom panel */}
+      <div style={s.bottomPanel}>
+        {/* Stats */}
+        <div style={s.statsRow}>
+          <StatCard
+            value={formatDistance(totalDistance)}
+            label="Distancë"
+            active={tracking}
+            icon={
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M3 12a9 9 0 1 0 18 0 9 9 0 0 0-18 0"/><path d="M12 8v4l3 3"/>
+              </svg>
+            }
+          />
+          <StatCard
+            value={trackPoints.length}
+            label="Pika GPS"
+            active={tracking}
+            icon={
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="12" cy="12" r="3"/><path d="M12 1v4M12 19v4M4.22 4.22l2.83 2.83M16.95 16.95l2.83 2.83M1 12h4M19 12h4M4.22 19.78l2.83-2.83M16.95 7.05l2.83-2.83"/>
+              </svg>
+            }
+          />
+          <StatCard
+            value={formatElapsed(elapsed)}
+            label="Kohë"
+            active={tracking}
+            icon={
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>
+              </svg>
+            }
+          />
+          <StatCard
+            value={mLabel}
+            label="Lëvizja"
+            active={tracking}
+            valueColor={tracking ? mColor : undefined}
+            icon={
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
+              </svg>
+            }
+          />
+        </div>
+
+        {/* Zone progress */}
+        {tracking && !zoneReady && (
+          <div style={s.progressWrap}>
+            <ZoneProgress points={trackPoints} elapsed={elapsed} totalDist={totalDistance} />
+          </div>
+        )}
+
+        {/* Controls */}
+        <StartStopControls
+          tracking={tracking}
+          onStart={startTracking}
+          onStop={handleStop}
+          zoneReady={zoneReady}
+          saving={saving}
+        />
+      </div>
+    </div>
+  )
+}
+
+function StatCard({ value, label, active, valueColor, icon }) {
+  return (
+    <div style={{
+      ...sc.card,
+      borderColor: active ? 'rgba(56,189,248,0.15)' : 'rgba(255,255,255,0.05)',
+    }}>
+      <div style={{ ...sc.icon, color: active ? '#38BDF8' : '#334155' }}>{icon}</div>
+      <span style={{ ...sc.value, color: valueColor || (active ? '#F1F5F9' : '#475569') }}>{value}</span>
+      <span style={sc.label}>{label}</span>
+    </div>
+  )
+}
+
+const sc = {
+  card: {
+    flex: 1,
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    gap: '3px',
+    background: 'rgba(255,255,255,0.03)',
+    border: '1px solid rgba(255,255,255,0.05)',
+    borderRadius: '12px',
+    padding: '10px 4px 8px',
+    transition: 'border-color 0.3s',
+  },
+  icon: {
+    marginBottom: '2px',
+    transition: 'color 0.3s',
+  },
+  value: {
+    fontFamily: "'Barlow Condensed', sans-serif",
+    fontWeight: 700,
+    fontSize: '16px',
+    lineHeight: 1,
+    letterSpacing: '0.02em',
+    transition: 'color 0.3s',
+  },
+  label: {
+    fontFamily: "'Barlow', sans-serif",
+    fontSize: '9px',
+    color: '#334155',
+    letterSpacing: '0.04em',
+    textTransform: 'uppercase',
+  },
+}
+
+function ZoneProgress({ points, elapsed, totalDist }) {
+  const conditions = [
+    { done: points.length >= 10, val: `${points.length}/10`, label: 'pika' },
+    { done: elapsed >= 60000, val: `${Math.floor(elapsed / 1000)}s/60s`, label: 'kohë' },
+    { done: totalDist >= 100, val: `${totalDist.toFixed(0)}m/100m`, label: 'distancë' },
+  ]
+  return (
+    <div style={zp.wrap}>
+      {conditions.map((c, i) => (
+        <div key={i} style={{ ...zp.item, color: c.done ? '#22C55E' : '#475569' }}>
+          <span style={{ ...zp.dot, background: c.done ? '#22C55E' : '#1A2540', borderColor: c.done ? '#22C55E' : '#334155' }} />
+          <span style={zp.val}>{c.val}</span>
+          <span style={zp.lbl}>{c.label}</span>
+        </div>
+      ))}
+      <div style={zp.loop}>
+        <span style={{ color: '#38BDF8' }}>↩</span> kthehu pranë fillimit
+      </div>
+    </div>
+  )
+}
+
+const zp = {
+  wrap: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '6px',
+    flexWrap: 'wrap',
+    padding: '10px 12px',
+    background: 'rgba(56,189,248,0.04)',
+    border: '1px solid rgba(56,189,248,0.1)',
+    borderRadius: '10px',
+  },
+  item: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '5px',
+    fontFamily: "'Barlow Condensed', sans-serif",
+    fontSize: '12px',
+    fontWeight: 600,
+    letterSpacing: '0.03em',
+  },
+  dot: {
+    width: '7px',
+    height: '7px',
+    borderRadius: '50%',
+    border: '1.5px solid',
+    flexShrink: 0,
+    transition: 'background 0.3s, border-color 0.3s',
+  },
+  val: { fontWeight: 700 },
+  lbl: { opacity: 0.6, fontSize: '11px' },
+  loop: {
+    fontFamily: "'Barlow Condensed', sans-serif",
+    fontSize: '12px',
+    color: '#38BDF8',
+    fontWeight: 600,
+    marginLeft: 'auto',
+    display: 'flex',
+    alignItems: 'center',
+    gap: '4px',
+  },
+}
+
+const s = {
+  root: {
+    display: 'flex',
+    flexDirection: 'column',
+    height: '100dvh',
+    background: '#0A0F1E',
+    overflow: 'hidden',
+  },
+  header: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '8px',
+    paddingTop: 'max(12px, calc(env(safe-area-inset-top) + 8px))',
+    paddingBottom: '10px',
+    paddingLeft: '14px',
+    paddingRight: '14px',
+    background: 'rgba(10,15,30,0.95)',
+    borderBottom: '1px solid rgba(255,255,255,0.05)',
+    backdropFilter: 'blur(20px)',
+    WebkitBackdropFilter: 'blur(20px)',
+    zIndex: 10,
+    flexShrink: 0,
+  },
+  gpsChip: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '6px',
+    background: 'rgba(255,255,255,0.04)',
+    border: '1px solid rgba(255,255,255,0.07)',
+    borderRadius: '20px',
+    padding: '5px 11px',
+    flex: 1,
+    minWidth: 0,
+    overflow: 'hidden',
+  },
+  gpsDot: {
+    width: '7px',
+    height: '7px',
+    borderRadius: '50%',
+    flexShrink: 0,
+  },
+  gpsText: {
+    fontFamily: "'Barlow Condensed', sans-serif",
+    fontSize: '12px',
+    fontWeight: 700,
+    letterSpacing: '0.05em',
+    whiteSpace: 'nowrap',
+  },
+  dividerLine: {
+    width: '1px',
+    height: '12px',
+    background: 'rgba(255,255,255,0.1)',
+    flexShrink: 0,
+    marginLeft: '2px',
+    marginRight: '2px',
+  },
+  headerRight: {
+    display: 'flex',
+    gap: '6px',
+    alignItems: 'center',
+    flexShrink: 0,
+  },
+  iconBtn: {
+    width: '38px',
+    height: '38px',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    background: 'rgba(56,189,248,0.08)',
+    border: '1px solid rgba(56,189,248,0.2)',
+    borderRadius: '10px',
+    color: '#38BDF8',
+    cursor: 'pointer',
+    transition: 'background 0.2s',
+  },
+  iconBtnRed: {
+    background: 'rgba(239,68,68,0.07)',
+    border: '1px solid rgba(239,68,68,0.18)',
+    color: '#EF4444',
+  },
+  mapWrap: {
+    flex: 1,
+    position: 'relative',
+    overflow: 'hidden',
+    minHeight: 0,
+  },
+  notification: {
+    position: 'absolute',
+    top: '12px',
+    left: '50%',
+    transform: 'translateX(-50%)',
+    zIndex: 1000,
+    padding: '12px 18px',
+    borderRadius: '14px',
+    color: '#fff',
+    fontFamily: "'Barlow Condensed', sans-serif",
+    fontWeight: 700,
+    fontSize: '14px',
+    letterSpacing: '0.04em',
+    boxShadow: '0 8px 30px rgba(0,0,0,0.4)',
+    animation: 'slideDown 0.3s cubic-bezier(0.16, 1, 0.3, 1)',
+    whiteSpace: 'nowrap',
+    maxWidth: '90vw',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+  },
+  notifIcon: {
+    width: '22px',
+    height: '22px',
+    borderRadius: '50%',
+    background: 'rgba(255,255,255,0.2)',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    fontSize: '13px',
+    fontWeight: 900,
+    flexShrink: 0,
+  },
+  errorOverlay: {
+    position: 'absolute',
+    bottom: '12px',
+    left: '50%',
+    transform: 'translateX(-50%)',
+    zIndex: 1000,
+    background: 'rgba(239,68,68,0.92)',
+    backdropFilter: 'blur(10px)',
+    WebkitBackdropFilter: 'blur(10px)',
+    borderRadius: '12px',
+    padding: '10px 16px',
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+    maxWidth: '90vw',
+  },
+  errorText: {
+    fontFamily: "'Barlow', sans-serif",
+    fontSize: '13px',
+    color: '#fff',
+  },
+  zoneBadge: {
+    position: 'absolute',
+    top: '12px',
+    right: '12px',
+    zIndex: 500,
+    background: 'rgba(10,15,30,0.85)',
+    backdropFilter: 'blur(10px)',
+    WebkitBackdropFilter: 'blur(10px)',
+    border: '1px solid rgba(56,189,248,0.2)',
+    borderRadius: '10px',
+    padding: '6px 10px',
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'center',
+    gap: '1px',
+  },
+  zoneBadgeNum: {
+    fontFamily: "'Barlow Condensed', sans-serif",
+    fontWeight: 900,
+    fontSize: '18px',
+    color: '#38BDF8',
+    lineHeight: 1,
+  },
+  zoneBadgeLabel: {
+    fontFamily: "'Barlow Condensed', sans-serif",
+    fontSize: '9px',
+    color: '#475569',
+    letterSpacing: '0.08em',
+    textTransform: 'uppercase',
+  },
+  bottomPanel: {
+    background: 'rgba(10,15,30,0.97)',
+    borderTop: '1px solid rgba(255,255,255,0.05)',
+    paddingTop: '12px',
+    paddingBottom: 'max(20px, calc(env(safe-area-inset-bottom) + 12px))',
+    paddingLeft: '14px',
+    paddingRight: '14px',
+    flexShrink: 0,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '10px',
+    zIndex: 10,
+    backdropFilter: 'blur(20px)',
+    WebkitBackdropFilter: 'blur(20px)',
+  },
+  statsRow: {
+    display: 'flex',
+    gap: '6px',
+  },
+  progressWrap: {
+    marginTop: '-2px',
+  },
+}

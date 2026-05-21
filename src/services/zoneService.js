@@ -1,0 +1,107 @@
+import { supabase } from './supabaseClient.js'
+
+/**
+ * Login or create user by username only.
+ * Returns the user object.
+ */
+export async function loginOrCreate(username) {
+  const trimmed = username.trim()
+  if (!trimmed) throw new Error('Username nuk mund të jetë bosh.')
+
+  // Try to find existing user
+  const { data: existing, error: fetchErr } = await supabase
+    .from('users')
+    .select('*')
+    .eq('username', trimmed)
+    .maybeSingle()
+
+  if (fetchErr) throw fetchErr
+
+  if (existing) return existing
+
+  // Create new user with unique color
+  const color = generateColor(trimmed)
+  const { data: created, error: createErr } = await supabase
+    .from('users')
+    .insert({ username: trimmed, color })
+    .select()
+    .single()
+
+  if (createErr) throw createErr
+  return created
+}
+
+/**
+ * Save a zone to the database.
+ */
+export async function saveZone({ userId, points, color }) {
+  const { data, error } = await supabase
+    .from('zones')
+    .insert({
+      user_id: userId,
+      points_json: points,
+      color,
+    })
+    .select()
+    .single()
+
+  if (error) throw error
+  return data
+}
+
+/**
+ * Load all zones (for map display).
+ */
+export async function loadAllZones() {
+  const { data, error } = await supabase
+    .from('zones')
+    .select('*')
+    .order('created_at', { ascending: false })
+
+  if (error) throw error
+  return data || []
+}
+
+/**
+ * Load leaderboard: users with zone counts.
+ */
+export async function loadLeaderboard() {
+  const { data, error } = await supabase
+    .from('zones')
+    .select('user_id, color, users(username, color)')
+
+  if (error) throw error
+
+  // Aggregate by user
+  const map = {}
+  for (const row of data || []) {
+    const uid = row.user_id
+    if (!map[uid]) {
+      map[uid] = {
+        user_id: uid,
+        username: row.users?.username || 'Unknown',
+        color: row.users?.color || row.color,
+        zone_count: 0,
+      }
+    }
+    map[uid].zone_count++
+  }
+
+  return Object.values(map).sort((a, b) => b.zone_count - a.zone_count)
+}
+
+/**
+ * Generate a deterministic hex color from a username string.
+ */
+function generateColor(username) {
+  const palette = [
+    '#38BDF8', '#22C55E', '#F97316', '#A855F7', '#EC4899',
+    '#14B8A6', '#EAB308', '#06B6D4', '#F43F5E', '#84CC16',
+    '#8B5CF6', '#10B981', '#FB923C', '#60A5FA', '#34D399',
+  ]
+  let hash = 0
+  for (let i = 0; i < username.length; i++) {
+    hash = username.charCodeAt(i) + ((hash << 5) - hash)
+  }
+  return palette[Math.abs(hash) % palette.length]
+}
