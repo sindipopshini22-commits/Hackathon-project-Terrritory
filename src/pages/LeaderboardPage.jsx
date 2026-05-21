@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import LeaderboardTable from '../components/LeaderboardTable.jsx'
 import { loadLeaderboard } from '../services/zoneService.js'
+import { formatArea } from '../utils/geoUtils.js'
 
 export default function LeaderboardPage() {
   const navigate = useNavigate()
@@ -22,6 +23,7 @@ export default function LeaderboardPage() {
   }, [])
 
   const totalZones = entries.reduce((a, b) => a + b.zone_count, 0)
+  const totalArea = entries.reduce((a, b) => a + (b.total_area || 0), 0)
 
   return (
     <div style={s.root}>
@@ -56,8 +58,8 @@ export default function LeaderboardPage() {
             {/* Total zones summary */}
             <div style={s.summaryCard}>
               <div style={s.summaryLeft}>
-                <span style={s.summaryNum}>{totalZones}</span>
-                <span style={s.summaryLabel}>zona totale</span>
+                <span style={s.summaryNum}>{formatArea(totalArea)}</span>
+                <span style={s.summaryLabel}>sipërfaqe totale</span>
               </div>
               <div style={s.summaryRight}>
                 <span style={s.summaryPlayers}>{entries.length}</span>

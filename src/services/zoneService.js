@@ -1,5 +1,5 @@
 import { supabase } from './supabaseClient.js'
-import { pointInPolygon, getPolygonCenter, convexHull } from '../utils/geoUtils.js'
+import { pointInPolygon, getPolygonCenter, convexHull, calculatePolygonArea } from '../utils/geoUtils.js'
 
 /**
  * Login or create user by username only.
@@ -88,11 +88,10 @@ export async function loadAllZones() {
 export async function loadLeaderboard() {
   const { data, error } = await supabase
     .from('zones')
-    .select('user_id, color, users(username, color)')
+    .select('user_id, color, points_json, users(username, color)')
 
   if (error) throw error
 
-  // Aggregate by user
   const map = {}
   for (const row of data || []) {
     const uid = row.user_id
@@ -102,12 +101,14 @@ export async function loadLeaderboard() {
         username: row.users?.username || 'Unknown',
         color: row.users?.color || row.color,
         zone_count: 0,
+        total_area: 0,
       }
     }
     map[uid].zone_count++
+    map[uid].total_area += calculatePolygonArea(row.points_json || [])
   }
 
-  return Object.values(map).sort((a, b) => b.zone_count - a.zone_count)
+  return Object.values(map).sort((a, b) => b.total_area - a.total_area)
 }
 
 /**

@@ -171,6 +171,30 @@ export function getPolygonCenter(points) {
 }
 
 /**
+ * Polygon area in m² using Shoelace + spherical approximation.
+ */
+export function calculatePolygonArea(points) {
+  if (!points || points.length < 3) return 0
+  const R = 6371000
+  let area = 0
+  const n = points.length
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n
+    const lat1 = points[i].lat * Math.PI / 180
+    const lat2 = points[j].lat * Math.PI / 180
+    const dLng = (points[j].lng - points[i].lng) * Math.PI / 180
+    area += dLng * (2 + Math.sin(lat1) + Math.sin(lat2))
+  }
+  return Math.abs(area * R * R / 2)
+}
+
+export function formatArea(m2) {
+  if (m2 < 10000) return `${Math.round(m2)} m²`
+  if (m2 < 1000000) return `${(m2 / 1000).toFixed(1)}k m²`
+  return `${(m2 / 1000000).toFixed(3)} km²`
+}
+
+/**
  * Format meters to display string.
  */
 export function formatDistance(meters) {

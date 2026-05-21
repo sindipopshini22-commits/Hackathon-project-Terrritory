@@ -149,10 +149,11 @@ const MapView = forwardRef(function MapView({ zones = [], trackPoints = [], user
 
       const polygon = L.polygon(latlngs, {
         color,
-        weight: 2,
-        opacity: 0.9,
+        weight: 3,
+        opacity: 1,
         fillColor: color,
-        fillOpacity: 0.15,
+        fillOpacity: 0.4,
+        lineJoin: 'round',
       }).addTo(mapRef.current)
 
       zoneLayersRef.current.push(polygon)

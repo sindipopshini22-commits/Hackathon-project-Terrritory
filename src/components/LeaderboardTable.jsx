@@ -1,4 +1,5 @@
 import React from 'react'
+import { formatArea } from '../utils/geoUtils.js'
 
 const MEDAL_COLORS = [
   { bg: 'rgba(251,191,36,0.08)', border: 'rgba(251,191,36,0.25)', rank: '#FCD34D', label: '🥇' },
@@ -47,11 +48,11 @@ export default function LeaderboardTable({ entries = [], currentUserId }) {
                 <span style={s.username}>{entry.username}</span>
                 {isMe && <span style={s.meTag}>TY</span>}
               </div>
-              <span style={{ ...s.rankLabel, color: medal.rank }}>#{i + 1} • {entry.zone_count === 1 ? '1 zonë' : `${entry.zone_count} zona`}</span>
+              <span style={{ ...s.rankLabel, color: medal.rank }}>#{i + 1} • {entry.zone_count} {entry.zone_count === 1 ? 'zonë' : 'zona'}</span>
             </div>
             <div style={s.scoreWrap}>
               <span style={{ ...s.score, color: i === 0 ? '#FCD34D' : i === 1 ? '#CBD5E1' : '#D97706' }}>
-                {entry.zone_count}
+                {formatArea(entry.total_area)}
               </span>
             </div>
           </div>
@@ -77,8 +78,8 @@ export default function LeaderboardTable({ entries = [], currentUserId }) {
                 <div style={{ ...s.rowDot, background: entry.color }} />
                 <span style={s.rowName}>{entry.username}{isMe && <span style={s.meTag}> TY</span>}</span>
                 <div style={s.rowScore}>
-                  <span style={s.rowNum}>{entry.zone_count}</span>
-                  <span style={s.rowLabel}>zona</span>
+                  <span style={s.rowNum}>{formatArea(entry.total_area)}</span>
+                  <span style={s.rowLabel}>{entry.zone_count} zona</span>
                 </div>
               </div>
             )
