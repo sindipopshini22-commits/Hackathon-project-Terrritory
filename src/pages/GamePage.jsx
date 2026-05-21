@@ -144,12 +144,12 @@ export default function GamePage() {
       setMovementType(getMovementType(speed))
       const { add } = shouldAddPoint(rawPoint, lastPoint, speed)
       if (!add) {
-        mapRef.current?.updateGPSMarker(rawPoint.lat, rawPoint.lng, user?.gender)
+        mapRef.current?.updateGPSMarker(rawPoint.lat, rawPoint.lng, user?.gender, user?.username)
         return prev
       }
       const newPoints = [...prev, rawPoint]
       lastPointRef.current = rawPoint
-      mapRef.current?.updateGPSMarker(rawPoint.lat, rawPoint.lng, user?.gender)
+      mapRef.current?.updateGPSMarker(rawPoint.lat, rawPoint.lng, user?.gender, user?.username)
       mapRef.current?.updateTrack(newPoints)
       if (newPoints.length === 1) mapRef.current?.centerOn(rawPoint.lat, rawPoint.lng, 17)
 

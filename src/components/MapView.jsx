@@ -6,10 +6,28 @@ import 'leaflet/dist/leaflet.css'
 const ALBANIA_CENTER = [41.1533, 20.1683]
 const DEFAULT_ZOOM = 7
 
-function personMarkerHtml(color, gender = 'male') {
+function personMarkerHtml(color, gender = 'male', username = '') {
   const emoji = gender === 'female' ? '🚶‍♀️' : '🚶‍♂️'
+  const label = username ? `
+    <div style="
+      background:rgba(10,15,30,0.88);
+      border:1px solid ${color}99;
+      border-radius:6px;
+      padding:2px 8px;
+      color:${color};
+      font-family:'Barlow Condensed',sans-serif;
+      font-size:12px;
+      font-weight:700;
+      letter-spacing:0.07em;
+      white-space:nowrap;
+      pointer-events:none;
+      box-shadow:0 2px 8px rgba(0,0,0,0.6);
+      backdrop-filter:blur(6px);
+      -webkit-backdrop-filter:blur(6px);
+    ">${username}</div>` : ''
   return `
     <div style="display:flex;flex-direction:column;align-items:center;gap:2px;">
+      ${label}
       <div style="
         font-size:32px;line-height:1;
         filter:drop-shadow(0 3px 6px rgba(0,0,0,0.7));
@@ -25,12 +43,13 @@ function personMarkerHtml(color, gender = 'male') {
   `
 }
 
-function createGPSMarkerIcon(color = '#38BDF8', gender = 'male') {
+function createGPSMarkerIcon(color = '#38BDF8', gender = 'male', username = '') {
+  const hasLabel = !!username
   return L.divIcon({
     className: '',
-    html: personMarkerHtml(color, gender),
-    iconSize: [36, 50],
-    iconAnchor: [18, 50],
+    html: personMarkerHtml(color, gender, username),
+    iconSize: [hasLabel ? 110 : 36, hasLabel ? 70 : 50],
+    iconAnchor: [hasLabel ? 55 : 18, hasLabel ? 70 : 50],
   })
 }
 
@@ -45,12 +64,12 @@ const MapView = forwardRef(function MapView({ zones = [], trackPoints = [], user
 
   // Expose imperative methods
   useImperativeHandle(ref, () => ({
-    updateGPSMarker(lat, lng, gender = 'male') {
+    updateGPSMarker(lat, lng, gender = 'male', username = '') {
       if (!mapRef.current) return
       const pos = [lat, lng]
       if (!markersRef.current.gps) {
         markersRef.current.gps = L.marker(pos, {
-          icon: createGPSMarkerIcon(userColor, gender),
+          icon: createGPSMarkerIcon(userColor, gender, username),
           zIndexOffset: 1000,
         }).addTo(mapRef.current)
       } else {
@@ -98,13 +117,12 @@ const MapView = forwardRef(function MapView({ zones = [], trackPoints = [], user
       } else {
         const icon = L.divIcon({
           className: '',
-          html: personMarkerHtml(color, gender),
-          iconSize: [36, 50],
-          iconAnchor: [18, 50],
+          html: personMarkerHtml(color, gender, username),
+          iconSize: [110, 70],
+          iconAnchor: [55, 70],
         })
         const marker = L.marker(pos, { icon, zIndexOffset: 900 })
           .addTo(mapRef.current)
-          .bindTooltip(username, { permanent: false, direction: 'top', offset: [0, -16] })
         otherPlayersRef.current[userId] = marker
       }
     },
