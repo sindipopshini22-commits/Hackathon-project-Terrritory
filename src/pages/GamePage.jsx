@@ -5,7 +5,7 @@ import StartStopControls from '../components/StartStopControls.jsx'
 import UserBadge from '../components/UserBadge.jsx'
 import MiniLeaderboard from '../components/MiniLeaderboard.jsx'
 import { startGPSTracking } from '../services/gpsService.js'
-import { saveZone, loadAllZones, loadLeaderboard } from '../services/zoneService.js'
+import { saveZone, loadAllZones, loadLeaderboard, migrateAllZones } from '../services/zoneService.js'
 import { supabase } from '../services/supabaseClient.js'
 import {
   calculateTotalDistance,
@@ -46,6 +46,7 @@ export default function GamePage() {
   const [notification, setNotification] = useState(null)
   const [zoneReady, setZoneReady] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [migrating, setMigrating] = useState(false)
   const [leaderboard, setLeaderboard] = useState([])
 
   useEffect(() => {
@@ -201,6 +202,25 @@ export default function GamePage() {
     navigate('/')
   }
 
+  async function handleMigrate() {
+    if (migrating) return
+    setMigrating(true)
+    try {
+      const { migrated } = await migrateAllZones()
+      const [fresh, lb] = await Promise.all([loadAllZones(), loadLeaderboard()])
+      setZones(fresh)
+      setLeaderboard(lb)
+      showNotification(
+        migrated > 0 ? `U bashkuan zonat për ${migrated} lojtarë! ✓` : 'Zonat janë tashmë të bashkuara.',
+        'success', 4000
+      )
+    } catch (err) {
+      showNotification('Gabim migrimi: ' + (err.message || 'Kontrollo DELETE policy.'), 'error', 6000)
+    } finally {
+      setMigrating(false)
+    }
+  }
+
   const speedDisplay = currentSpeed !== null ? `${currentSpeed.toFixed(1)}` : '—'
   const mLabel = MOVEMENT_LABELS[movementType] || '—'
   const mColor = MOVEMENT_COLORS[movementType] || '#94A3B8'
@@ -314,6 +334,28 @@ export default function GamePage() {
 
       {/* Bottom panel */}
       <div style={s.bottomPanel}>
+        {/* Migration button — one-time use, remove after migrating */}
+        <button
+          onClick={handleMigrate}
+          disabled={migrating || tracking}
+          style={{
+            width: '100%', height: '38px',
+            background: migrating ? 'rgba(234,179,8,0.08)' : 'rgba(234,179,8,0.1)',
+            border: '1px solid rgba(234,179,8,0.3)',
+            borderRadius: '10px', color: '#EAB308',
+            fontFamily: "'Barlow Condensed', sans-serif",
+            fontSize: '13px', fontWeight: 700, letterSpacing: '0.06em',
+            cursor: migrating ? 'default' : 'pointer',
+            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
+            opacity: migrating || tracking ? 0.5 : 1,
+          }}
+        >
+          {migrating
+            ? <><span style={{ width: 14, height: 14, border: '2px solid rgba(234,179,8,0.2)', borderTop: '2px solid #EAB308', borderRadius: '50%', animation: 'spin 0.65s linear infinite', display: 'inline-block' }} /> Duke bashkuar zonat...</>
+            : '⚡ Bashko zonat ekzistuese (një herë)'
+          }
+        </button>
+
         {/* Stats */}
         <div style={s.statsRow}>
           <StatCard
