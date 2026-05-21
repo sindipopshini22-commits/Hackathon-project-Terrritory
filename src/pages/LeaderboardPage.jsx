@@ -68,7 +68,11 @@ export default function LeaderboardPage() {
               <div style={s.summaryGlow} />
             </div>
 
-            <LeaderboardTable entries={entries} currentUserId={user?.id} />
+            <LeaderboardTable
+              entries={entries}
+              currentUserId={user?.id}
+              onSelect={(userId) => navigate('/game', { state: { focusUserId: userId } })}
+            />
           </>
         )}
       </div>

@@ -7,7 +7,7 @@ const MEDAL_COLORS = [
   { bg: 'rgba(180,83,9,0.08)', border: 'rgba(180,83,9,0.25)', rank: '#D97706', label: '🥉' },
 ]
 
-export default function LeaderboardTable({ entries = [], currentUserId }) {
+export default function LeaderboardTable({ entries = [], currentUserId, onSelect }) {
   if (entries.length === 0) {
     return (
       <div style={s.empty}>
@@ -30,14 +30,11 @@ export default function LeaderboardTable({ entries = [], currentUserId }) {
         const medal = MEDAL_COLORS[i]
         const isMe = entry.user_id === currentUserId
         return (
-          <div key={entry.user_id} style={{
+          <div key={entry.user_id} onClick={() => onSelect?.(entry.user_id)} style={{
             ...s.topRow,
-            background: isMe
-              ? 'rgba(56,189,248,0.08)'
-              : medal.bg,
-            borderColor: isMe
-              ? 'rgba(56,189,248,0.35)'
-              : medal.border,
+            background: isMe ? 'rgba(56,189,248,0.08)' : medal.bg,
+            borderColor: isMe ? 'rgba(56,189,248,0.35)' : medal.border,
+            cursor: onSelect ? 'pointer' : 'default',
           }}>
             <div style={s.rankWrap}>
               <span style={{ fontSize: '22px', lineHeight: 1 }}>{medal.label}</span>
@@ -70,9 +67,10 @@ export default function LeaderboardTable({ entries = [], currentUserId }) {
           {rest.map((entry, i) => {
             const isMe = entry.user_id === currentUserId
             return (
-              <div key={entry.user_id} style={{
+              <div key={entry.user_id} onClick={() => onSelect?.(entry.user_id)} style={{
                 ...s.row,
                 ...(isMe ? s.rowMe : {}),
+                cursor: onSelect ? 'pointer' : 'default',
               }}>
                 <span style={s.rowRank}>{i + 4}</span>
                 <div style={{ ...s.rowDot, background: entry.color }} />

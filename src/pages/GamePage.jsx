@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useLocation } from 'react-router-dom'
 import MapView from '../components/MapView.jsx'
 import StartStopControls from '../components/StartStopControls.jsx'
 import UserBadge from '../components/UserBadge.jsx'
@@ -22,6 +22,7 @@ import {
 
 export default function GamePage() {
   const navigate = useNavigate()
+  const location = useLocation()
   const user = (() => {
     try { return JSON.parse(localStorage.getItem('territory_user')) } catch { return null }
   })()
@@ -49,7 +50,14 @@ export default function GamePage() {
 
   useEffect(() => {
     if (!user) { navigate('/'); return }
-    loadAllZones().then(setZones).catch((e) => console.error('Gabim zones:', e))
+    loadAllZones().then((z) => {
+      setZones(z)
+      const focusId = location.state?.focusUserId
+      if (focusId) {
+        const pts = z.filter((z) => z.user_id === focusId).flatMap((z) => z.points_json || [])
+        if (pts.length) setTimeout(() => mapRef.current?.fitZone(pts), 600)
+      }
+    }).catch((e) => console.error('Gabim zones:', e))
     loadLeaderboard().then(setLeaderboard).catch(() => {})
 
     // Subscribe to real-time player positions
@@ -58,7 +66,7 @@ export default function GamePage() {
       .channel('player-positions')
       .on('broadcast', { event: 'position' }, ({ payload }) => {
         if (!payload || payload.user_id === user.id) return
-        mapRef.current?.updateOtherPlayer(payload.user_id, payload.lat, payload.lng, payload.color, payload.username)
+        mapRef.current?.updateOtherPlayer(payload.user_id, payload.lat, payload.lng, payload.color, payload.username, payload.gender)
         // Remove marker if no update in 20s
         clearTimeout(timeouts[payload.user_id])
         timeouts[payload.user_id] = setTimeout(() => {
@@ -136,19 +144,19 @@ export default function GamePage() {
       setMovementType(getMovementType(speed))
       const { add } = shouldAddPoint(rawPoint, lastPoint, speed)
       if (!add) {
-        mapRef.current?.updateGPSMarker(rawPoint.lat, rawPoint.lng)
+        mapRef.current?.updateGPSMarker(rawPoint.lat, rawPoint.lng, user?.gender)
         return prev
       }
       const newPoints = [...prev, rawPoint]
       lastPointRef.current = rawPoint
-      mapRef.current?.updateGPSMarker(rawPoint.lat, rawPoint.lng)
+      mapRef.current?.updateGPSMarker(rawPoint.lat, rawPoint.lng, user?.gender)
       mapRef.current?.updateTrack(newPoints)
       if (newPoints.length === 1) mapRef.current?.centerOn(rawPoint.lat, rawPoint.lng, 17)
 
       // Broadcast position to other players
       channelRef.current?.send({
         type: 'broadcast', event: 'position',
-        payload: { user_id: user.id, username: user.username, color: user.color, lat: rawPoint.lat, lng: rawPoint.lng },
+        payload: { user_id: user.id, username: user.username, color: user.color, gender: user.gender, lat: rawPoint.lat, lng: rawPoint.lng },
       })
       const dist = calculateTotalDistance(newPoints)
       setTotalDistance(dist)
