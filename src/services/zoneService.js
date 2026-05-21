@@ -33,8 +33,17 @@ function fromTurfFeature(feature) {
  * Login or create user by username only.
  * Returns the user object.
  */
-function isNetworkError(error) {
-  return error?.message?.includes('Failed to fetch') || error instanceof TypeError
+function shouldUseLocalAuth(error) {
+  const message = error?.message || ''
+  return (
+    error instanceof TypeError ||
+    !error?.code ||
+    error.code === 'PGRST205' ||
+    message.includes('Failed to fetch') ||
+    message.includes('NetworkError') ||
+    message.includes('Load failed') ||
+    message.includes('schema cache')
+  )
 }
 
 function getLocalUsers() {
@@ -64,7 +73,7 @@ export async function checkUserExists(username) {
     if (error) throw error
     return !!data
   } catch (error) {
-    if (!isNetworkError(error)) throw error
+    if (!shouldUseLocalAuth(error)) throw error
     return getLocalUsers().some((user) => user.username === lower)
   }
 }
@@ -82,7 +91,7 @@ export async function registerUser(username, gender, pin) {
     if (error) throw error
     return data
   } catch (error) {
-    if (!isNetworkError(error)) throw error
+    if (!shouldUseLocalAuth(error)) throw error
     const users = getLocalUsers()
     if (users.some((user) => user.username === lower)) {
       throw new Error('Ky username ekziston tashmë.')
@@ -103,6 +112,7 @@ export async function registerUser(username, gender, pin) {
 
 export async function loginUser(username, pin) {
   const lower = username.trim().toLowerCase()
+  const color = generateColor(lower)
   try {
     const { data, error } = await supabase
       .from('users')
@@ -114,9 +124,22 @@ export async function loginUser(username, pin) {
     if (data.pin !== pin) throw new Error('PIN i gabuar.')
     return data
   } catch (error) {
-    if (!isNetworkError(error)) throw error
-    const localUser = getLocalUsers().find((user) => user.username === lower)
-    if (!localUser) throw new Error('Ky username nuk ekziston në këtë pajisje.')
+    if (!shouldUseLocalAuth(error)) throw error
+    const users = getLocalUsers()
+    const localUser = users.find((user) => user.username === lower)
+    if (!localUser) {
+      const newLocalUser = {
+        id: createLocalId(),
+        username: lower,
+        color,
+        gender: 'male',
+        pin,
+        created_at: new Date().toISOString(),
+        isLocal: true,
+      }
+      saveLocalUsers([...users, newLocalUser])
+      return newLocalUser
+    }
     if (localUser.pin !== pin) throw new Error('PIN i gabuar.')
     return localUser
   }

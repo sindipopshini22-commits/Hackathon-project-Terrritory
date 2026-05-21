@@ -137,7 +137,8 @@ export default function LoginPage() {
       localStorage.setItem('territory_user', JSON.stringify(user))
       navigate('/game')
     } catch (err) {
-      setError(err.message || 'Gabim gjatë hyrjes.')
+      const message = err.message || 'Gabim gjatë hyrjes.'
+      setError(message.includes('Failed to fetch') ? 'Nuk u lidh me serverin. Provo përsëri.' : message)
     } finally {
       setLoading(false)
     }
@@ -155,7 +156,8 @@ export default function LoginPage() {
       localStorage.setItem('territory_user', JSON.stringify(user))
       navigate('/game')
     } catch (err) {
-      setError(err.message || 'Gabim gjatë regjistrimit.')
+      const message = err.message || 'Gabim gjatë regjistrimit.'
+      setError(message.includes('Failed to fetch') ? 'Nuk u lidh me serverin. Provo përsëri.' : message)
     } finally {
       setLoading(false)
     }
