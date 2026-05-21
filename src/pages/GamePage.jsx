@@ -605,7 +605,7 @@ const s = {
   },
   zoneBadge: {
     position: 'absolute',
-    top: '12px',
+    bottom: '60px',
     right: '12px',
     zIndex: 500,
     background: 'rgba(10,15,30,0.85)',

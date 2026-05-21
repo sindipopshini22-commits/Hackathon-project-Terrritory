@@ -115,9 +115,10 @@ const MapView = forwardRef(function MapView({ zones = [], trackPoints = [], user
     const map = L.map(containerRef.current, {
       center: ALBANIA_CENTER,
       zoom: DEFAULT_ZOOM,
-      zoomControl: true,
+      zoomControl: false,
       attributionControl: true,
     })
+    L.control.zoom({ position: 'bottomright' }).addTo(map)
 
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
