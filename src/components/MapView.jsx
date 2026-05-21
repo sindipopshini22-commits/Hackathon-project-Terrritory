@@ -6,26 +6,37 @@ import 'leaflet/dist/leaflet.css'
 const ALBANIA_CENTER = [41.1533, 20.1683]
 const DEFAULT_ZOOM = 7
 
-// Custom GPS marker HTML
+function personMarkerHtml(color, size = 40) {
+  const inner = size - 10
+  return `
+    <div style="position:relative;width:${size}px;height:${size}px;">
+      <div style="
+        position:absolute;inset:0;border-radius:50%;
+        background:${color};opacity:0.18;
+        animation:pulse-ring 1.8s ease-out infinite;
+      "></div>
+      <div style="
+        position:absolute;inset:5px;border-radius:50%;
+        background:${color};
+        border:2.5px solid #fff;
+        box-shadow:0 3px 14px rgba(0,0,0,0.45), 0 0 0 2px ${color}44;
+        display:flex;align-items:center;justify-content:center;
+      ">
+        <svg width="${inner * 0.55}" height="${inner * 0.55}" viewBox="0 0 24 24" fill="white">
+          <circle cx="12" cy="8" r="4"/>
+          <path d="M4 20c0-3.9 3.6-7 8-7s8 3.1 8 7" fill="white"/>
+        </svg>
+      </div>
+    </div>
+  `
+}
+
 function createGPSMarkerIcon(color = '#38BDF8') {
   return L.divIcon({
     className: '',
-    html: `
-      <div style="position:relative;width:24px;height:24px;">
-        <div style="
-          position:absolute;inset:0;border-radius:50%;
-          background:${color};opacity:0.25;
-          animation:pulse-ring 1.5s ease-out infinite;
-        "></div>
-        <div style="
-          position:absolute;inset:4px;border-radius:50%;
-          background:${color};border:2px solid #0F172A;
-          box-shadow:0 0 8px ${color}88;
-        "></div>
-      </div>
-    `,
-    iconSize: [24, 24],
-    iconAnchor: [12, 12],
+    html: personMarkerHtml(color, 40),
+    iconSize: [40, 40],
+    iconAnchor: [20, 20],
   })
 }
 
@@ -93,14 +104,9 @@ const MapView = forwardRef(function MapView({ zones = [], trackPoints = [], user
       } else {
         const icon = L.divIcon({
           className: '',
-          html: `
-            <div style="position:relative;width:32px;height:32px;display:flex;align-items:center;justify-content:center;">
-              <div style="position:absolute;inset:0;border-radius:50%;background:${color};opacity:0.2;animation:pulse-ring 2s ease-out infinite;"></div>
-              <div style="width:16px;height:16px;border-radius:50%;background:${color};border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.4);"></div>
-            </div>
-          `,
-          iconSize: [32, 32],
-          iconAnchor: [16, 16],
+          html: personMarkerHtml(color, 36),
+          iconSize: [36, 36],
+          iconAnchor: [18, 18],
         })
         const marker = L.marker(pos, { icon, zIndexOffset: 900 })
           .addTo(mapRef.current)
