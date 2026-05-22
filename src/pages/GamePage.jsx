@@ -36,7 +36,8 @@ export default function GamePage() {
   const timerRef = useRef(null)
   const lastPointRef = useRef(null)
   const channelRef = useRef(null)
-  const trackingRef = useRef(false) // mutable flag readable inside useCallback
+  const trackingRef = useRef(false)
+  const trackPointsRef = useRef([]) // synchronous mirror of trackPoints — readable inside useCallback
 
   const [tracking, setTracking] = useState(false)
   const [gpsStatus, setGpsStatus] = useState('idle')
@@ -49,6 +50,7 @@ export default function GamePage() {
   const [movementType, setMovementType] = useState('unknown')
   const [notification, setNotification] = useState(null)
   const [zoneReady, setZoneReady] = useState(false)
+  const [distToStart, setDistToStart] = useState(null)
   const [saving, setSaving] = useState(false)
   const [migrating, setMigrating] = useState(false)
   const [leaderboard, setLeaderboard] = useState([])
@@ -114,12 +116,14 @@ export default function GamePage() {
 
   function startTracking() {
     trackingRef.current = true
+    trackPointsRef.current = []
     setTrackPoints([])
     setTotalDistance(0)
     setElapsed(0)
     setCurrentSpeed(null)
     setMovementType('unknown')
     setZoneReady(false)
+    setDistToStart(null)
     lastPointRef.current = null
     setGpsError('')
     setTracking(true)
@@ -138,49 +142,72 @@ export default function GamePage() {
   }
 
   function stopTracking() {
-    trackingRef.current = false   // stop processing GPS events immediately
+    trackingRef.current = false
+    trackPointsRef.current = []
     stopGPSRef.current?.()
     stopGPSRef.current = null
     clearInterval(timerRef.current)
     setTracking(false)
     setGpsStatus('idle')
+    setZoneReady(false)
+    setDistToStart(null)
     mapRef.current?.clearTrack()
     channelRef.current?.send({ type: 'broadcast', event: 'leave', payload: { user_id: user.id } })
   }
 
   const handleGPSPoint = useCallback((rawPoint) => {
-    if (!trackingRef.current) return  // ignore buffered/late GPS events after stop
-    setTrackPoints((prev) => {
-      const lastPoint = lastPointRef.current
-      const elapsedMs = Date.now() - (startTimeRef.current || Date.now())
-      let speed = null
-      if (lastPoint) speed = calculateSpeedKmH(lastPoint, rawPoint)
-      setCurrentSpeed(speed)
-      setMovementType(getMovementType(speed))
-      const { add } = shouldAddPoint(rawPoint, lastPoint, speed)
-      if (!add) {
-        mapRef.current?.updateGPSMarker(rawPoint.lat, rawPoint.lng, user?.gender, user?.username)
-        return prev
-      }
-      const newPoints = [...prev, rawPoint]
+    if (!trackingRef.current) return
+
+    const currentPoints = trackPointsRef.current   // synchronous — no stale closure
+    const lastPoint = lastPointRef.current
+    const elapsedMs = Date.now() - startTimeRef.current
+
+    let speed = null
+    if (lastPoint) speed = calculateSpeedKmH(lastPoint, rawPoint)
+
+    setCurrentSpeed(speed)
+    setMovementType(getMovementType(speed))
+    mapRef.current?.updateGPSMarker(rawPoint.lat, rawPoint.lng, user?.gender, user?.username)
+
+    // ── Add point to track if it passes quality filters ──
+    const { add } = shouldAddPoint(rawPoint, lastPoint, speed)
+    let newPoints = currentPoints
+
+    if (add) {
+      newPoints = [...currentPoints, rawPoint]
+      trackPointsRef.current = newPoints          // update ref immediately (sync)
       lastPointRef.current = rawPoint
-      mapRef.current?.updateGPSMarker(rawPoint.lat, rawPoint.lng, user?.gender, user?.username)
+
       mapRef.current?.updateTrack(newPoints)
       if (newPoints.length === 1) mapRef.current?.centerOn(rawPoint.lat, rawPoint.lng, 17)
 
-      // Broadcast position to other players
       channelRef.current?.send({
         type: 'broadcast', event: 'position',
         payload: { user_id: user.id, username: user.username, color: user.color, gender: user.gender, lat: rawPoint.lat, lng: rawPoint.lng },
       })
+
       const dist = calculateTotalDistance(newPoints)
       setTotalDistance(dist)
-      if (newPoints.length >= 10) {
-        const { canCreate } = canCreateZone({ points: newPoints, elapsedMs, totalDistanceM: dist, speedKmH: speed })
-        setZoneReady(canCreate)
-      }
-      return newPoints
-    })
+      setTrackPoints(newPoints)
+    }
+
+    // ── Evaluate zone readiness on EVERY GPS reading ──
+    // Uses rawPoint for loop closure so zone activates even when user
+    // stands still at start (no new track points would be added there).
+    if (newPoints.length >= 10) {
+      const totalDist = calculateTotalDistance(newPoints)
+      const { canCreate } = canCreateZone({
+        points: newPoints,
+        elapsedMs,
+        totalDistanceM: totalDist,
+        speedKmH: speed,
+        currentPoint: rawPoint,
+      })
+      setZoneReady(canCreate)
+
+      // Keep distToStart in sync for the ZoneProgress display
+      if (newPoints[0]) setDistToStart(calculateDistance(newPoints[0], rawPoint))
+    }
   }, [])
 
   function handleStop() {
@@ -451,11 +478,7 @@ export default function GamePage() {
               points={trackPoints}
               elapsed={elapsed}
               totalDist={totalDistance}
-              distToStart={
-                trackPoints.length >= 2 && lastPointRef.current
-                  ? calculateDistance(trackPoints[0], lastPointRef.current)
-                  : null
-              }
+              distToStart={distToStart}
             />
           </div>
         )}

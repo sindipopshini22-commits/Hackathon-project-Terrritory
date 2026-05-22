@@ -90,25 +90,27 @@ export function isLoopClosed(currentPoint, startPoint, thresholdM = 40) {
 
 /**
  * Can we create a zone?
- * Requirements:
  * - >= 10 GPS points
  * - >= 60s elapsed
  * - >= 100m total distance
- * - loop closed: last accepted point within 25m of start
- * - current speed <= 25 km/h
+ * - loop closed: current GPS position within 25m of start
+ * - speed <= 25 km/h
+ *
+ * currentPoint: the raw GPS reading (most recent position, may not be in track yet).
+ * If omitted, falls back to the last track point.
  */
 export function canCreateZone({
   points,
   elapsedMs,
   totalDistanceM,
   speedKmH,
+  currentPoint,
 }) {
   const reasons = []
 
-  // Use the last accepted track point (not raw GPS) to check loop closure
   const startPoint = points[0]
-  const lastPoint = points[points.length - 1]
-  const distToStart = startPoint && lastPoint ? calculateDistance(startPoint, lastPoint) : Infinity
+  const checkPoint = currentPoint || points[points.length - 1]
+  const distToStart = startPoint && checkPoint ? calculateDistance(startPoint, checkPoint) : Infinity
 
   if (points.length < 10) reasons.push(`Nevojiten min 10 pika GPS (tani: ${points.length})`)
   if (elapsedMs < 60000) reasons.push(`Nevojiten min 60s (tani: ${Math.floor(elapsedMs / 1000)}s)`)
