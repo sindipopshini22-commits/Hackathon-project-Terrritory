@@ -150,36 +150,50 @@ export async function registerUser(username, gender, pin) {
 export async function loginUser(username, pin) {
   const lower = username.trim().toLowerCase()
   const color = generateColor(lower)
+
+  // Separate the network call from PIN validation so our own thrown errors
+  // never fall into the local-storage fallback (they have no .code and would
+  // match the !error?.code branch in shouldUseLocalAuth).
+  let supabaseData = undefined
+  let supabaseErr = null
   try {
     const { data, error } = await supabase
       .from('users')
       .select('*')
       .eq('username', lower)
       .maybeSingle()
-    if (error) throw error
-    if (!data) throw new Error('Ky username nuk ekziston.')
-    if (data.pin !== pin) throw new Error('PIN i gabuar.')
-    return data
-  } catch (error) {
-    if (!shouldUseLocalAuth(error)) throw error
-    const users = getLocalUsers()
-    const localUser = users.find((user) => user.username === lower)
-    if (!localUser) {
-      const newLocalUser = {
-        id: createLocalId(),
-        username: lower,
-        color,
-        gender: 'male',
-        pin,
-        created_at: new Date().toISOString(),
-        isLocal: true,
-      }
-      saveLocalUsers([...users, newLocalUser])
-      return newLocalUser
-    }
-    if (localUser.pin !== pin) throw new Error('PIN i gabuar.')
-    return localUser
+    if (error) supabaseErr = error
+    else supabaseData = data
+  } catch (err) {
+    supabaseErr = err
   }
+
+  if (!supabaseErr) {
+    // Supabase responded — validate here, never fall back to local storage
+    if (!supabaseData) throw new Error('Ky username nuk ekziston.')
+    if (supabaseData.pin !== pin) throw new Error('PIN i gabuar.')
+    return supabaseData
+  }
+
+  // Supabase failed (network / RLS / schema) — use local fallback
+  if (!shouldUseLocalAuth(supabaseErr)) throw supabaseErr
+  const users = getLocalUsers()
+  const localUser = users.find((u) => u.username === lower)
+  if (!localUser) {
+    const newLocalUser = {
+      id: createLocalId(),
+      username: lower,
+      color,
+      gender: 'male',
+      pin,
+      created_at: new Date().toISOString(),
+      isLocal: true,
+    }
+    saveLocalUsers([...users, newLocalUser])
+    return newLocalUser
+  }
+  if (localUser.pin !== pin) throw new Error('PIN i gabuar.')
+  return localUser
 }
 
 /**
