@@ -33,40 +33,148 @@ function fromTurfFeature(feature) {
  * Login or create user by username only.
  * Returns the user object.
  */
+function shouldUseLocalAuth(error) {
+  const message = (error?.message || '').toLowerCase()
+  return (
+    error instanceof TypeError ||
+    error instanceof NetworkError ||
+    !error?.code ||
+    error.code === 'PGRST205' ||
+    message.includes('failed to fetch') ||
+    message.includes('networkerror') ||
+    message.includes('load failed') ||
+    message.includes('schema cache') ||
+    message.includes('connection refused') ||
+    message.includes('timeout')
+  )
+}
+
+function getLocalUsers() {
+  try {
+    return JSON.parse(localStorage.getItem('territory_local_users') || '[]')
+  } catch {
+    return []
+  }
+}
+
+function saveLocalUsers(users) {
+  localStorage.setItem('territory_local_users', JSON.stringify(users))
+}
+
+function createLocalId() {
+  return crypto?.randomUUID?.() || `local-${Date.now()}-${Math.random().toString(16).slice(2)}`
+}
+
+function getRoomKey(roomId) {
+  return roomId || 'global'
+}
+
+function getLocalZones(roomId) {
+  try {
+    return JSON.parse(localStorage.getItem(`territory_zones_${getRoomKey(roomId)}`) || '[]')
+  } catch {
+    return []
+  }
+}
+
+function saveLocalZones(roomId, zones) {
+  localStorage.setItem(`territory_zones_${getRoomKey(roomId)}`, JSON.stringify(zones))
+}
+
+function attachLocalUserInfo(zones) {
+  const users = getLocalUsers()
+  return zones.map((zone) => {
+    const localUser = users.find((user) => user.id === zone.user_id)
+    return {
+      ...zone,
+      username: zone.username || localUser?.username || '',
+      gender: zone.gender || localUser?.gender || 'male',
+      users: zone.users || (localUser ? { username: localUser.username, color: localUser.color, gender: localUser.gender } : undefined),
+    }
+  })
+}
+
 export async function checkUserExists(username) {
   const lower = username.trim().toLowerCase()
-  const { data } = await supabase
-    .from('users')
-    .select('id')
-    .eq('username', lower)
-    .maybeSingle()
-  return !!data
+  try {
+    const { data, error } = await supabase
+      .from('users')
+      .select('id')
+      .eq('username', lower)
+      .maybeSingle()
+    if (error) throw error
+    return !!data
+  } catch (error) {
+    if (!shouldUseLocalAuth(error)) throw error
+    return getLocalUsers().some((user) => user.username === lower)
+  }
 }
 
 export async function registerUser(username, gender, pin) {
   const lower = username.trim().toLowerCase()
   if (!lower) throw new Error('Username nuk mund të jetë bosh.')
   const color = generateColor(lower)
-  const { data, error } = await supabase
-    .from('users')
-    .insert({ username: lower, color, gender, pin })
-    .select()
-    .single()
-  if (error) throw error
-  return data
+  try {
+    const { data, error } = await supabase
+      .from('users')
+      .insert({ username: lower, color, gender, pin })
+      .select()
+      .single()
+    if (error) throw error
+    return data
+  } catch (error) {
+    if (!shouldUseLocalAuth(error)) throw error
+    const users = getLocalUsers()
+    if (users.some((user) => user.username === lower)) {
+      throw new Error('Ky username ekziston tashmë.')
+    }
+    const localUser = {
+      id: createLocalId(),
+      username: lower,
+      color,
+      gender,
+      pin,
+      created_at: new Date().toISOString(),
+      isLocal: true,
+    }
+    saveLocalUsers([...users, localUser])
+    return localUser
+  }
 }
 
 export async function loginUser(username, pin) {
   const lower = username.trim().toLowerCase()
-  const { data, error } = await supabase
-    .from('users')
-    .select('*')
-    .eq('username', lower)
-    .maybeSingle()
-  if (error) throw error
-  if (!data) throw new Error('Ky username nuk ekziston.')
-  if (data.pin !== pin) throw new Error('PIN i gabuar.')
-  return data
+  const color = generateColor(lower)
+  try {
+    const { data, error } = await supabase
+      .from('users')
+      .select('*')
+      .eq('username', lower)
+      .maybeSingle()
+    if (error) throw error
+    if (!data) throw new Error('Ky username nuk ekziston.')
+    if (data.pin !== pin) throw new Error('PIN i gabuar.')
+    return data
+  } catch (error) {
+    if (!shouldUseLocalAuth(error)) throw error
+    const users = getLocalUsers()
+    const localUser = users.find((user) => user.username === lower)
+    if (!localUser) {
+      const newLocalUser = {
+        id: createLocalId(),
+        username: lower,
+        color,
+        gender: 'male',
+        pin,
+        created_at: new Date().toISOString(),
+        isLocal: true,
+      }
+      saveLocalUsers([...users, newLocalUser])
+      return newLocalUser
+    }
+    if (localUser.pin !== pin) throw new Error('PIN i gabuar.')
+    return localUser
+  }
 }
 
 /**
@@ -77,15 +185,36 @@ export async function loginUser(username, pin) {
  *
  * Zone is ALWAYS created at the end, even if merging/clipping partially fails.
  */
-export async function saveZone({ userId, points, color }) {
+export async function saveZone({ userId, roomId, points, color }) {
   const hullPoints = convexHull(points)
   let newZonePoly = toTurfPoly(hullPoints)
   if (!newZonePoly) throw new Error('Zona është shumë e vogël.')
 
-  // Load all existing zones
-  const { data: existingZones, error: fetchError } = await supabase
-    .from('zones').select('*')
-  if (fetchError) throw fetchError
+  // Load all existing zones in the current room/global scope.
+  let existingQuery = supabase.from('zones').select('*')
+  if (roomId) {
+    existingQuery = existingQuery.eq('room_id', roomId)
+  } else {
+    existingQuery = existingQuery.is('room_id', null)
+  }
+
+  const { data: existingZones, error: fetchError } = await existingQuery
+  if (fetchError) {
+    if (!shouldUseLocalAuth(fetchError)) throw fetchError
+    const localUser = getLocalUsers().find((user) => user.id === userId)
+    const zone = {
+      id: createLocalId(),
+      user_id: userId,
+      room_id: roomId || null,
+      points_json: hullPoints,
+      color,
+      created_at: new Date().toISOString(),
+      username: localUser?.username || '',
+      gender: localUser?.gender || 'male',
+    }
+    saveLocalZones(roomId, [zone, ...getLocalZones(roomId)])
+    return { zone, takenCount: 0 }
+  }
 
   const ownZonesToDelete = []
   let takenCount = 0
@@ -120,7 +249,7 @@ export async function saveZone({ userId, points, color }) {
 
       if (clipped) {
         for (const pts of fromTurfFeature(clipped)) {
-          await supabase.from('zones').insert({ user_id: oldZone.user_id, points_json: pts, color: oldZone.color })
+          await supabase.from('zones').insert({ user_id: oldZone.user_id, room_id: roomId, points_json: pts, color: oldZone.color })
         }
       }
     }
@@ -143,7 +272,7 @@ export async function saveZone({ userId, points, color }) {
   let firstZone = null
   for (const pts of piecesToInsert) {
     const { data, error } = await supabase
-      .from('zones').insert({ user_id: userId, points_json: pts, color }).select().single()
+      .from('zones').insert({ user_id: userId, room_id: roomId, points_json: pts, color }).select().single()
     if (!error && !firstZone) firstZone = data
   }
 
@@ -157,7 +286,10 @@ export async function saveZone({ userId, points, color }) {
 export async function migrateAllZones() {
   const { data: allZones, error } = await supabase
     .from('zones').select('id, user_id, points_json, color')
-  if (error) throw error
+  if (error) {
+    if (shouldUseLocalAuth(error)) return { migrated: 0 }
+    throw error
+  }
   if (!allZones?.length) return { migrated: 0 }
 
   // Group by user
@@ -199,13 +331,24 @@ export async function migrateAllZones() {
 /**
  * Load all zones (for map display).
  */
-export async function loadAllZones() {
-  const { data, error } = await supabase
+export async function loadAllZones(roomId) {
+  let query = supabase
     .from('zones')
     .select('*, users(username, gender)')
     .order('created_at', { ascending: false })
 
-  if (error) throw error
+  if (roomId) {
+    query = query.eq('room_id', roomId)
+  } else {
+    query = query.is('room_id', null)
+  }
+
+  const { data, error } = await query
+
+  if (error) {
+    if (!shouldUseLocalAuth(error)) throw error
+    return attachLocalUserInfo(getLocalZones(roomId))
+  }
   return (data || []).map((z) => ({
     ...z,
     username: z.users?.username || '',
@@ -216,12 +359,38 @@ export async function loadAllZones() {
 /**
  * Load leaderboard: users with zone counts.
  */
-export async function loadLeaderboard() {
-  const { data, error } = await supabase
+export async function loadLeaderboard(roomId) {
+  let query = supabase
     .from('zones')
     .select('user_id, color, points_json, users(username, color)')
 
-  if (error) throw error
+  if (roomId) {
+    query = query.eq('room_id', roomId)
+  } else {
+    query = query.is('room_id', null)
+  }
+
+  const { data, error } = await query
+
+  if (error) {
+    if (!shouldUseLocalAuth(error)) throw error
+    const map = {}
+    for (const row of attachLocalUserInfo(getLocalZones(roomId))) {
+      const uid = row.user_id
+      if (!map[uid]) {
+        map[uid] = {
+          user_id: uid,
+          username: row.username || 'Unknown',
+          color: row.color,
+          zone_count: 0,
+          total_area: 0,
+        }
+      }
+      map[uid].zone_count++
+      map[uid].total_area += calculatePolygonArea(row.points_json || [])
+    }
+    return Object.values(map).sort((a, b) => b.total_area - a.total_area)
+  }
 
   const map = {}
   for (const row of data || []) {

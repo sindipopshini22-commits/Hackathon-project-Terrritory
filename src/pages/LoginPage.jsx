@@ -137,7 +137,12 @@ export default function LoginPage() {
       localStorage.setItem('territory_user', JSON.stringify(user))
       navigate('/game')
     } catch (err) {
-      setError(err.message || 'Gabim gjatë hyrjes.')
+      const message = err?.message || err?.toString?.() || 'Gabim gjatë hyrjes.'
+      const isNetworkError = message.toLowerCase().includes('failed to fetch') ||
+                             message.toLowerCase().includes('networkerror') ||
+                             message.toLowerCase().includes('load failed') ||
+                             err instanceof TypeError
+      setError(isNetworkError ? 'Nuk u lidh me serverin. Provo përsëri.' : message)
     } finally {
       setLoading(false)
     }
@@ -155,7 +160,12 @@ export default function LoginPage() {
       localStorage.setItem('territory_user', JSON.stringify(user))
       navigate('/game')
     } catch (err) {
-      setError(err.message || 'Gabim gjatë regjistrimit.')
+      const message = err?.message || err?.toString?.() || 'Gabim gjatë regjistrimit.'
+      const isNetworkError = message.toLowerCase().includes('failed to fetch') ||
+                             message.toLowerCase().includes('networkerror') ||
+                             message.toLowerCase().includes('load failed') ||
+                             err instanceof TypeError
+      setError(isNetworkError ? 'Nuk u lidh me serverin. Provo përsëri.' : message)
     } finally {
       setLoading(false)
     }

@@ -132,6 +132,12 @@ const MapView = forwardRef(function MapView({ zones = [], trackPoints = [], user
         delete otherPlayersRef.current[userId]
       }
     },
+    clearOtherPlayers() {
+      Object.keys(otherPlayersRef.current).forEach((id) => {
+        otherPlayersRef.current[id].remove()
+      })
+      otherPlayersRef.current = {}
+    },
   }))
 
   // Init map

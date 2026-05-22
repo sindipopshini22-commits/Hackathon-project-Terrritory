@@ -19,6 +19,9 @@ import {
   MOVEMENT_LABELS,
   MOVEMENT_COLORS,
 } from '../utils/geoUtils.js'
+import ChatModule from '../components/ChatModule.jsx'
+import GroupSystem from '../components/GroupSystem.jsx'
+import RoomManager from '../components/RoomManager.jsx'
 
 export default function GamePage() {
   const navigate = useNavigate()
@@ -49,10 +52,13 @@ export default function GamePage() {
   const [saving, setSaving] = useState(false)
   const [migrating, setMigrating] = useState(false)
   const [leaderboard, setLeaderboard] = useState([])
+  const [currentRoomId, setCurrentRoomId] = useState(null)
+  const [currentGroupId, setCurrentGroupId] = useState(null)
+  const [showSocial, setShowSocial] = useState(false)
 
   useEffect(() => {
     if (!user) { navigate('/'); return }
-    loadAllZones().then((z) => {
+    loadAllZones(currentRoomId).then((z) => {
       setZones(z)
       const focusId = location.state?.focusUserId
       if (focusId) {
@@ -60,12 +66,13 @@ export default function GamePage() {
         if (pts.length) setTimeout(() => mapRef.current?.fitZone(pts), 600)
       }
     }).catch((e) => console.error('Gabim zones:', e))
-    loadLeaderboard().then(setLeaderboard).catch(() => {})
+    loadLeaderboard(currentRoomId).then(setLeaderboard).catch(() => {})
 
-    // Subscribe to real-time player positions
+    // Subscribe to real-time player positions (scoped by room)
     const timeouts = {}
+    const topic = currentRoomId ? `player-positions-${currentRoomId}` : 'player-positions'
     const channel = supabase
-      .channel('player-positions')
+      .channel(topic)
       .on('broadcast', { event: 'position' }, ({ payload }) => {
         if (!payload || payload.user_id === user.id) return
         mapRef.current?.updateOtherPlayer(payload.user_id, payload.lat, payload.lng, payload.color, payload.username, payload.gender)
@@ -87,8 +94,10 @@ export default function GamePage() {
     return () => {
       Object.values(timeouts).forEach(clearTimeout)
       supabase.removeChannel(channel)
+      // Clear other players from map when switching rooms
+      mapRef.current?.clearOtherPlayers()
     }
-  }, [])
+  }, [currentRoomId])
 
   useEffect(() => {
     return () => {
@@ -185,8 +194,8 @@ export default function GamePage() {
     if (saving) return
     setSaving(true)
     try {
-      const { zone, takenCount } = await saveZone({ userId: user.id, points: trackPoints, color: user.color })
-      const [fresh, lb] = await Promise.all([loadAllZones(), loadLeaderboard()])
+      const { zone, takenCount } = await saveZone({ userId: user.id, roomId: currentRoomId, points: trackPoints, color: user.color })
+      const [fresh, lb] = await Promise.all([loadAllZones(currentRoomId), loadLeaderboard(currentRoomId)])
       setZones(fresh)
       setLeaderboard(lb)
       stopTracking()
@@ -257,6 +266,7 @@ export default function GamePage() {
         </div>
         <div style={s.headerRight}>
           <button
+            type="button"
             onClick={() => {
               const myZones = zones.filter((z) => z.user_id === user?.id)
               if (!myZones.length) return
@@ -272,7 +282,24 @@ export default function GamePage() {
               <circle cx="12" cy="12" r="9" opacity="0.35"/>
             </svg>
           </button>
-          <button onClick={logout} style={{ ...s.iconBtn, ...s.iconBtnRed }} title="Dil">
+          <button
+            type="button"
+            onClick={() => setShowSocial(!showSocial)} 
+            style={{ 
+              ...s.iconBtn, 
+              borderColor: showSocial ? 'var(--blue)' : 'rgba(56,189,248,0.2)',
+              background: showSocial ? 'rgba(56,189,248,0.15)' : 'rgba(56,189,248,0.08)' 
+            }} 
+            title="Social"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
+              <circle cx="9" cy="7" r="4"/>
+              <path d="M23 21v-2a4 4 0 0 0-3-3.87"/>
+              <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+            </svg>
+          </button>
+          <button type="button" onClick={logout} style={{ ...s.iconBtn, ...s.iconBtnRed }} title="Dil">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
               <polyline points="16 17 21 12 16 7"/>
@@ -285,6 +312,15 @@ export default function GamePage() {
       {/* Map */}
       <div style={s.mapWrap}>
         <MapView ref={mapRef} zones={zones} userColor={user?.color || '#38BDF8'} />
+
+        {/* Social Side Panel */}
+        <div className={`social-panel ${showSocial ? 'open' : ''}`}>
+          <GroupSystem user={user} onGroupUpdate={(g) => setCurrentGroupId(g?.id)} />
+          <RoomManager user={user} currentRoomId={currentRoomId} onRoomSelect={setCurrentRoomId} />
+        </div>
+
+        {/* Chat Module */}
+        <ChatModule user={user} roomId={currentRoomId} groupId={currentGroupId} />
 
         {/* Notification */}
         {notification && (
