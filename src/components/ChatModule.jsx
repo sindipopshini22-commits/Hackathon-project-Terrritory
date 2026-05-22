@@ -1,15 +1,19 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { supabase } from '../services/supabaseClient';
-import { MessageCircle, Send, X, Users, Globe } from 'lucide-react';
+import { Send, X, Users, Globe } from 'lucide-react';
 
-export default function ChatModule({ user, roomId, groupId }) {
+export default function ChatModule({ user, roomId, groupId, isOpen: isOpenProp, onToggle }) {
+  const [isOpenLocal, setIsOpenLocal] = useState(false);
   const [messages, setMessages] = useState([]);
   const [newMessage, setNewMessage] = useState('');
-  const [isOpen, setIsOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState('global'); // 'global', 'room', 'group'
+  const [activeTab, setActiveTab] = useState('global');
   const [isSending, setIsSending] = useState(false);
   const [sendError, setSendError] = useState('');
   const messagesEndRef = useRef(null);
+
+  // Controlled from parent when onToggle is provided, otherwise self-managed
+  const isOpen = onToggle ? (isOpenProp ?? false) : isOpenLocal;
+  const close = onToggle ? () => onToggle(false) : () => setIsOpenLocal(false);
 
   const getChatScope = () => {
     if (activeTab === 'room' && roomId) return `room-${roomId}`;
@@ -38,25 +42,19 @@ export default function ChatModule({ user, roomId, groupId }) {
            error instanceof TypeError
   };
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  };
+  useEffect(() => {
+    if (isOpen) {
+      setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 80);
+    }
+  }, [messages, isOpen]);
 
   useEffect(() => {
-    scrollToBottom();
-  }, [messages]);
+    if (!user || !isOpen) return;
 
-  useEffect(() => {
-    if (!user) return;
-
-    // Fetch initial messages
     const fetchMessages = async () => {
       let query = supabase
         .from('messages')
-        .select(`
-          *,
-          users (username, color)
-        `)
+        .select('*, users (username, color)')
         .order('created_at', { ascending: true })
         .limit(50);
 
@@ -69,46 +67,30 @@ export default function ChatModule({ user, roomId, groupId }) {
       }
 
       const { data, error } = await query;
-      if (isMissingTableError(error)) {
-        setMessages(getLocalMessages());
-        return;
-      }
+      if (isMissingTableError(error)) { setMessages(getLocalMessages()); return; }
       if (!error) setMessages(data || []);
     };
 
     fetchMessages();
 
-    // Subscribe to new messages
     const channel = supabase
-      .channel('chat_messages')
-      .on('postgres_changes', { 
-        event: 'INSERT', 
-        schema: 'public', 
-        table: 'messages' 
-      }, async (payload) => {
+      .channel(`chat_messages_${activeTab}_${roomId ?? 'global'}_${groupId ?? 'none'}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, async (payload) => {
         const { data: userData } = await supabase
-          .from('users')
-          .select('username, color')
-          .eq('id', payload.new.sender_id)
-          .single();
-        
+          .from('users').select('username, color').eq('id', payload.new.sender_id).single();
         const fullMessage = { ...payload.new, users: userData };
-
-        // Filter based on active tab
         if (activeTab === 'global' && !payload.new.room_id && !payload.new.group_id) {
-          setMessages(prev => prev.some(msg => msg.id === fullMessage.id) ? prev : [...prev, fullMessage]);
+          setMessages(prev => prev.some(m => m.id === fullMessage.id) ? prev : [...prev, fullMessage]);
         } else if (activeTab === 'room' && payload.new.room_id === roomId) {
-          setMessages(prev => prev.some(msg => msg.id === fullMessage.id) ? prev : [...prev, fullMessage]);
+          setMessages(prev => prev.some(m => m.id === fullMessage.id) ? prev : [...prev, fullMessage]);
         } else if (activeTab === 'group' && payload.new.group_id === groupId) {
-          setMessages(prev => prev.some(msg => msg.id === fullMessage.id) ? prev : [...prev, fullMessage]);
+          setMessages(prev => prev.some(m => m.id === fullMessage.id) ? prev : [...prev, fullMessage]);
         }
       })
       .subscribe();
 
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [user, activeTab, roomId, groupId]);
+    return () => { supabase.removeChannel(channel); };
+  }, [user, activeTab, roomId, groupId, isOpen]);
 
   const sendMessage = async (e) => {
     e?.preventDefault();
@@ -124,8 +106,7 @@ export default function ChatModule({ user, roomId, groupId }) {
 
     const tempId = `pending-${Date.now()}`;
     const pendingMessage = {
-      ...messageData,
-      id: tempId,
+      ...messageData, id: tempId,
       users: { username: user.username, color: user.color },
       created_at: new Date().toISOString(),
     };
@@ -136,112 +117,81 @@ export default function ChatModule({ user, roomId, groupId }) {
     setMessages(prev => [...prev, pendingMessage]);
 
     const { data, error } = await supabase
-      .from('messages')
-      .insert(messageData)
-      .select(`
-        *,
-        users (username, color)
-      `)
-      .single();
+      .from('messages').insert(messageData).select('*, users (username, color)').single();
 
     if (isMissingTableError(error)) {
       setMessages(prev => {
-        const next = prev.map(msg => (msg.id === tempId ? { ...pendingMessage, id: `local-${Date.now()}` } : msg));
+        const next = prev.map(m => (m.id === tempId ? { ...pendingMessage, id: `local-${Date.now()}` } : m));
         saveLocalMessages(next);
         return next;
       });
     } else if (error) {
-      setMessages(prev => prev.filter(msg => msg.id !== tempId));
+      setMessages(prev => prev.filter(m => m.id !== tempId));
       setNewMessage(content);
-      setSendError(error.message || 'Mesazhi nuk u dergua.');
+      setSendError(error.message || 'Mesazhi nuk u dërgua.');
     } else if (data) {
-      setMessages(prev => prev.map(msg => (msg.id === tempId ? data : msg)));
+      setMessages(prev => prev.map(m => (m.id === tempId ? data : m)));
     }
-
     setIsSending(false);
   };
 
-  const handleMessageKeyDown = (e) => {
-    if (e.key !== 'Enter' || e.shiftKey) return;
-
-    e.preventDefault();
-    sendMessage(e);
-  };
+  if (!isOpen) return null;
 
   return (
-    <div className={`chat-container ${isOpen ? 'open' : ''}`}>
-      {!isOpen && (
-        <button type="button" className="chat-toggle" onClick={() => setIsOpen(true)}>
-          <MessageCircle size={24} />
-        </button>
-      )}
-
-      {isOpen && (
-        <div className="chat-window">
-          <div className="chat-header">
-            <h3>CHAT</h3>
-            <div className="chat-tabs">
-              <button
-                type="button"
-                className={activeTab === 'global' ? 'active' : ''} 
-                onClick={() => setActiveTab('global')}
-                title="Global Chat"
-              >
-                <Globe size={16} />
-              </button>
-              {roomId && (
-                <button
-                  type="button"
-                  className={activeTab === 'room' ? 'active' : ''} 
-                  onClick={() => setActiveTab('room')}
-                  title="Room Chat"
-                >
-                  <Users size={16} />
-                </button>
-              )}
-              {groupId && (
-                <button
-                  type="button"
-                  className={activeTab === 'group' ? 'active' : ''} 
-                  onClick={() => setActiveTab('group')}
-                  title="Group Chat"
-                >
-                  <Users size={16} />
-                </button>
-              )}
-            </div>
-            <button type="button" className="chat-close" onClick={() => setIsOpen(false)}>
-              <X size={20} />
+    <div className="chat-window">
+      <div className="chat-header">
+        <h3>CHAT</h3>
+        <div className="chat-tabs">
+          <button type="button" className={activeTab === 'global' ? 'active' : ''} onClick={() => setActiveTab('global')} title="Global">
+            <Globe size={15} />
+          </button>
+          {roomId && (
+            <button type="button" className={activeTab === 'room' ? 'active' : ''} onClick={() => setActiveTab('room')} title="Dhoma">
+              <Users size={15} />
             </button>
-          </div>
-
-          <div className="chat-messages">
-            {messages.map((msg) => (
-              <div key={msg.id} className={`message ${msg.sender_id === user.id ? 'mine' : ''}`}>
-                <span className="sender" style={{ color: msg.users?.color }}>
-                  {msg.users?.username}:
-                </span>
-                <span className="content">{msg.content}</span>
-              </div>
-            ))}
-            <div ref={messagesEndRef} />
-          </div>
-
-          <form className="chat-input" onSubmit={sendMessage}>
-            <input
-              type="text"
-              placeholder="Shkruaj një mesazh..."
-              value={newMessage}
-              onChange={(e) => setNewMessage(e.target.value)}
-              onKeyDown={handleMessageKeyDown}
-            />
-            <button type="submit" disabled={isSending || !newMessage.trim()}>
-              <Send size={18} />
+          )}
+          {groupId && (
+            <button type="button" className={activeTab === 'group' ? 'active' : ''} onClick={() => setActiveTab('group')} title="Grupi">
+              <Users size={15} />
             </button>
-          </form>
-          {sendError && <p className="chat-error">{sendError}</p>}
+          )}
         </div>
-      )}
+        <button type="button" className="chat-close" onClick={close}>
+          <X size={18} />
+        </button>
+      </div>
+
+      <div className="chat-messages">
+        {messages.length === 0 && (
+          <div style={{ color: 'var(--text-dim)', fontSize: '12px', textAlign: 'center', padding: '20px 0' }}>
+            Asnjë mesazh ende.
+          </div>
+        )}
+        {messages.map((msg) => (
+          <div key={msg.id} className={`message ${msg.sender_id === user.id ? 'mine' : ''}`}>
+            <span className="sender" style={{ color: msg.users?.color }}>
+              {msg.users?.username}
+            </span>
+            <span className="content">{msg.content}</span>
+          </div>
+        ))}
+        <div ref={messagesEndRef} />
+      </div>
+
+      <form className="chat-input" onSubmit={sendMessage}>
+        <input
+          type="text"
+          placeholder="Shkruaj..."
+          value={newMessage}
+          onChange={(e) => setNewMessage(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(e); } }}
+          autoComplete="off"
+        />
+        <button type="submit" disabled={isSending || !newMessage.trim()}>
+          <Send size={16} />
+        </button>
+      </form>
+      {sendError && <p className="chat-error">{sendError}</p>}
     </div>
   );
 }

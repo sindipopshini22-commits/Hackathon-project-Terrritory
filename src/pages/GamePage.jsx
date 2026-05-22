@@ -10,6 +10,7 @@ import { supabase } from '../services/supabaseClient.js'
 import {
   calculateTotalDistance,
   calculateSpeedKmH,
+  calculateDistance,
   getMovementType,
   shouldAddPoint,
   isLoopClosed,
@@ -55,6 +56,7 @@ export default function GamePage() {
   const [currentRoomId, setCurrentRoomId] = useState(null)
   const [currentGroupId, setCurrentGroupId] = useState(null)
   const [showSocial, setShowSocial] = useState(false)
+  const [showChat, setShowChat] = useState(false)
 
   useEffect(() => {
     if (!user) { navigate('/'); return }
@@ -276,7 +278,7 @@ export default function GamePage() {
             style={s.iconBtn}
             title="Zona ime"
           >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <circle cx="12" cy="12" r="3"/>
               <path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>
               <circle cx="12" cy="12" r="9" opacity="0.35"/>
@@ -284,23 +286,37 @@ export default function GamePage() {
           </button>
           <button
             type="button"
-            onClick={() => setShowSocial(!showSocial)} 
-            style={{ 
-              ...s.iconBtn, 
-              borderColor: showSocial ? 'var(--blue)' : 'rgba(56,189,248,0.2)',
-              background: showSocial ? 'rgba(56,189,248,0.15)' : 'rgba(56,189,248,0.08)' 
-            }} 
+            onClick={() => { setShowSocial(v => !v); setShowChat(false) }}
+            style={{
+              ...s.iconBtn,
+              borderColor: showSocial ? 'rgba(56,189,248,0.6)' : 'rgba(56,189,248,0.2)',
+              background: showSocial ? 'rgba(56,189,248,0.15)' : 'rgba(56,189,248,0.08)',
+            }}
             title="Social"
           >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
               <circle cx="9" cy="7" r="4"/>
               <path d="M23 21v-2a4 4 0 0 0-3-3.87"/>
               <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
             </svg>
           </button>
+          <button
+            type="button"
+            onClick={() => { setShowChat(v => !v); setShowSocial(false) }}
+            style={{
+              ...s.iconBtn,
+              borderColor: showChat ? 'rgba(56,189,248,0.6)' : 'rgba(56,189,248,0.2)',
+              background: showChat ? 'rgba(56,189,248,0.15)' : 'rgba(56,189,248,0.08)',
+            }}
+            title="Chat"
+          >
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+            </svg>
+          </button>
           <button type="button" onClick={logout} style={{ ...s.iconBtn, ...s.iconBtnRed }} title="Dil">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
               <polyline points="16 17 21 12 16 7"/>
               <line x1="21" y1="12" x2="9" y2="12"/>
@@ -319,8 +335,16 @@ export default function GamePage() {
           <RoomManager user={user} currentRoomId={currentRoomId} onRoomSelect={setCurrentRoomId} />
         </div>
 
-        {/* Chat Module */}
-        <ChatModule user={user} roomId={currentRoomId} groupId={currentGroupId} />
+        {/* Chat Panel — controlled by header button */}
+        <div className={`chat-container ${showChat ? 'open' : ''}`}>
+          <ChatModule
+            user={user}
+            roomId={currentRoomId}
+            groupId={currentGroupId}
+            isOpen={showChat}
+            onToggle={(v) => setShowChat(typeof v === 'boolean' ? v : !showChat)}
+          />
+        </div>
 
         {/* Notification */}
         {notification && (
@@ -363,38 +387,18 @@ export default function GamePage() {
           }}
         />
 
-        {/* Zone count badge */}
+        {/* Zone count badge — bottom-left, clear of leaderboard and chat */}
         {zones.length > 0 && (
           <div style={s.zoneBadge}>
             <span style={s.zoneBadgeNum}>{zones.length}</span>
             <span style={s.zoneBadgeLabel}>zona</span>
           </div>
         )}
+
       </div>
 
       {/* Bottom panel */}
       <div style={s.bottomPanel}>
-        {/* Migration button — one-time use, remove after migrating */}
-        <button
-          onClick={handleMigrate}
-          disabled={migrating || tracking}
-          style={{
-            width: '100%', height: '38px',
-            background: migrating ? 'rgba(234,179,8,0.08)' : 'rgba(234,179,8,0.1)',
-            border: '1px solid rgba(234,179,8,0.3)',
-            borderRadius: '10px', color: '#EAB308',
-            fontFamily: "'Barlow Condensed', sans-serif",
-            fontSize: '13px', fontWeight: 700, letterSpacing: '0.06em',
-            cursor: migrating ? 'default' : 'pointer',
-            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
-            opacity: migrating || tracking ? 0.5 : 1,
-          }}
-        >
-          {migrating
-            ? <><span style={{ width: 14, height: 14, border: '2px solid rgba(234,179,8,0.2)', borderTop: '2px solid #EAB308', borderRadius: '50%', animation: 'spin 0.65s linear infinite', display: 'inline-block' }} /> Duke bashkuar zonat...</>
-            : '⚡ Bashko zonat ekzistuese (një herë)'
-          }
-        </button>
 
         {/* Stats */}
         <div style={s.statsRow}>
@@ -444,7 +448,16 @@ export default function GamePage() {
         {/* Zone progress */}
         {tracking && !zoneReady && (
           <div style={s.progressWrap}>
-            <ZoneProgress points={trackPoints} elapsed={elapsed} totalDist={totalDistance} />
+            <ZoneProgress
+              points={trackPoints}
+              elapsed={elapsed}
+              totalDist={totalDistance}
+              distToStart={
+                trackPoints.length >= 2 && lastPointRef.current
+                  ? calculateDistance(trackPoints[0], lastPointRef.current)
+                  : null
+              }
+            />
           </div>
         )}
 
@@ -457,6 +470,27 @@ export default function GamePage() {
           zoneReady={zoneReady}
           saving={saving}
         />
+
+        {/* Migration — compact link, one-time admin use */}
+        <div style={{ textAlign: 'center' }}>
+          <button
+            onClick={handleMigrate}
+            disabled={migrating || tracking}
+            style={{
+              background: 'none', border: 'none', padding: '2px 8px',
+              color: migrating ? '#EAB308' : '#475569',
+              fontFamily: "'Barlow', sans-serif", fontSize: '11px',
+              cursor: migrating ? 'default' : 'pointer',
+              opacity: tracking ? 0.3 : 1,
+              display: 'inline-flex', alignItems: 'center', gap: '5px',
+            }}
+          >
+            {migrating
+              ? <><span style={{ width: 10, height: 10, border: '1.5px solid rgba(234,179,8,0.3)', borderTop: '1.5px solid #EAB308', borderRadius: '50%', animation: 'spin 0.65s linear infinite', display: 'inline-block' }} /> Bashko zonat...</>
+              : '⚡ bashko zonat (migrim)'
+            }
+          </button>
+        </div>
       </div>
     </div>
   )
@@ -509,11 +543,17 @@ const sc = {
   },
 }
 
-function ZoneProgress({ points, elapsed, totalDist }) {
+function ZoneProgress({ points, elapsed, totalDist, distToStart }) {
+  const loopDone = distToStart !== null && distToStart <= 40
   const conditions = [
     { done: points.length >= 5, val: `${points.length}/5`, label: 'pika' },
     { done: elapsed >= 30000, val: `${Math.floor(elapsed / 1000)}s/30s`, label: 'kohë' },
-    { done: totalDist >= 50, val: `${totalDist.toFixed(0)}m/50m`, label: 'distancë' },
+    { done: totalDist >= 50, val: `${totalDist.toFixed(0)}m/50m`, label: 'dist' },
+    {
+      done: loopDone,
+      val: distToStart !== null ? `${distToStart.toFixed(0)}m` : '—',
+      label: '↩ fillim',
+    },
   ]
   return (
     <div style={zp.wrap}>
@@ -524,9 +564,6 @@ function ZoneProgress({ points, elapsed, totalDist }) {
           <span style={zp.lbl}>{c.label}</span>
         </div>
       ))}
-      <div style={zp.loop}>
-        <span style={{ color: '#38BDF8' }}>↩</span> kthehu pranë fillimit
-      </div>
     </div>
   )
 }
@@ -561,16 +598,6 @@ const zp = {
   },
   val: { fontWeight: 700 },
   lbl: { opacity: 0.6, fontSize: '11px' },
-  loop: {
-    fontFamily: "'Barlow Condensed', sans-serif",
-    fontSize: '12px',
-    color: '#38BDF8',
-    fontWeight: 600,
-    marginLeft: 'auto',
-    display: 'flex',
-    alignItems: 'center',
-    gap: '4px',
-  },
 }
 
 const s = {
@@ -718,15 +745,15 @@ const s = {
   },
   zoneBadge: {
     position: 'absolute',
-    top: '12px',
-    right: '12px',
+    bottom: '12px',
+    left: '12px',
     zIndex: 500,
     background: 'rgba(10,15,30,0.85)',
     backdropFilter: 'blur(10px)',
     WebkitBackdropFilter: 'blur(10px)',
     border: '1px solid rgba(56,189,248,0.2)',
     borderRadius: '10px',
-    padding: '6px 10px',
+    padding: '5px 9px',
     display: 'flex',
     flexDirection: 'column',
     alignItems: 'center',

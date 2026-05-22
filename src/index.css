@@ -70,7 +70,7 @@ a {
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--surface3); border-radius: 2px; }
 
-/* Leaflet overrides */
+/* ─── Leaflet overrides ──────────────────────────────────────────── */
 .leaflet-container {
   background: #07101F !important;
   font-family: var(--font-body) !important;
@@ -114,14 +114,14 @@ a {
   color: var(--blue) !important;
 }
 
-/* Animations */
+/* ─── Animations ─────────────────────────────────────────────────── */
 @keyframes pulse-ring {
   0% { transform: scale(0.5); opacity: 1; }
   100% { transform: scale(2.5); opacity: 0; }
 }
 
 @keyframes fadeIn {
-  from { opacity: 0; transform: translateY(10px); }
+  from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
@@ -131,8 +131,13 @@ a {
 }
 
 @keyframes slideDown {
-  from { opacity: 0; transform: translateY(-16px); }
+  from { opacity: 0; transform: translateY(-12px); }
   to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes slideInRight {
+  from { opacity: 0; transform: translateX(20px); }
+  to { opacity: 1; transform: translateX(0); }
 }
 
 @keyframes glow {
@@ -160,7 +165,7 @@ a {
 }
 
 @keyframes scaleIn {
-  from { opacity: 0; transform: scale(0.92); }
+  from { opacity: 0; transform: scale(0.94); }
   to { opacity: 1; transform: scale(1); }
 }
 
@@ -169,67 +174,81 @@ a {
   50% { transform: translateY(-6px); }
 }
 
+/* ─── Chat Panel ─────────────────────────────────────────────────── */
 
-/* Chat Module Styles */
+/*
+  Chat container sits as an absolute overlay inside the map wrapper.
+  It's positioned at top-right and fills the available height.
+  No overlap with the bottom game-controls panel.
+*/
 .chat-container {
-  position: fixed;
-  bottom: calc(24px + var(--safe-bottom));
-  right: calc(24px + var(--safe-right));
-  z-index: 1000;
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  bottom: 56px;          /* leave room above zoom control */
+  z-index: 900;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
+  pointer-events: none;  /* transparent when closed */
+  width: min(320px, calc(100vw - 24px));
 }
 
-
-
-
-.chat-toggle {
-  width: 56px;
-  height: 56px;
-  border-radius: 28px;
-  background: var(--blue);
-  color: white;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 8px 32px rgba(14, 165, 233, 0.4);
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-  animation: float 4s ease-in-out infinite;
-}
-
-.chat-toggle:hover {
-  transform: scale(1.1) translateY(-4px);
-  background: var(--blue-dark);
+.chat-container.open {
+  pointer-events: all;
 }
 
 .chat-window {
-  width: 320px;
-  height: 480px;
-  background: rgba(19, 28, 46, 0.85);
+  width: 100%;
+  height: 100%;
+  max-height: 460px;
+  background: rgba(13, 20, 38, 0.92);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   display: flex;
   flex-direction: column;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
-  animation: scaleIn 0.3s ease-out;
+  box-shadow: 0 20px 60px rgba(0,0,0,0.55);
+  animation: slideInRight 0.25s cubic-bezier(0.16, 1, 0.3, 1);
   overflow: hidden;
 }
 
+/* On small screens: full-width bottom sheet over the map */
+@media (max-width: 480px) {
+  .chat-container {
+    top: auto;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    width: 100%;
+    height: min(72dvh, 480px);
+    align-items: stretch;
+    pointer-events: none;
+  }
+  .chat-container.open {
+    pointer-events: all;
+  }
+  .chat-window {
+    max-height: 100%;
+    border-radius: 18px 18px 0 0;
+    animation: slideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+}
+
 .chat-header {
-  padding: 16px;
-  background: rgba(255, 255, 255, 0.03);
+  padding: 12px 14px;
+  background: rgba(255,255,255,0.03);
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+  flex-shrink: 0;
 }
 
 .chat-header h3 {
   font-family: var(--font-display);
-  font-size: 18px;
+  font-size: 16px;
   letter-spacing: 0.1em;
   color: var(--blue);
   flex: 1;
@@ -237,12 +256,12 @@ a {
 
 .chat-tabs {
   display: flex;
-  gap: 4px;
+  gap: 3px;
 }
 
 .chat-tabs button {
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   border-radius: var(--radius-xs);
   display: flex;
   align-items: center;
@@ -254,28 +273,38 @@ a {
 
 .chat-tabs button.active {
   color: var(--blue);
-  background: rgba(56, 189, 248, 0.1);
+  background: rgba(56,189,248,0.12);
 }
 
 .chat-close {
   color: var(--text-muted);
   background: transparent;
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-xs);
+  transition: color 0.2s;
 }
+
+.chat-close:hover { color: var(--text); }
 
 .chat-messages {
   flex: 1;
-  padding: 16px;
+  padding: 12px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
+  overscroll-behavior: contain;
 }
 
 .message {
   display: flex;
   flex-direction: column;
-  max-width: 85%;
-  animation: fadeIn 0.3s ease-out;
+  max-width: 82%;
+  animation: fadeIn 0.2s ease-out;
 }
 
 .message.mine {
@@ -285,30 +314,35 @@ a {
 
 .message .sender {
   font-size: 11px;
-  font-weight: 600;
-  margin-bottom: 2px;
-  opacity: 0.8;
+  font-weight: 700;
+  margin-bottom: 3px;
+  font-family: var(--font-display);
+  letter-spacing: 0.04em;
 }
 
 .message .content {
   background: var(--surface2);
-  padding: 8px 12px;
-  border-radius: 12px 12px 12px 2px;
-  font-size: 14px;
+  padding: 7px 11px;
+  border-radius: 10px 10px 10px 3px;
+  font-size: 13px;
   line-height: 1.4;
+  color: var(--text);
+  word-break: break-word;
 }
 
 .message.mine .content {
-  background: var(--blue);
-  color: white;
-  border-radius: 12px 12px 2px 12px;
+  background: linear-gradient(135deg, var(--blue) 0%, var(--blue-dark) 100%);
+  color: #0A0F1E;
+  border-radius: 10px 10px 3px 10px;
+  font-weight: 600;
 }
 
 .chat-input {
-  padding: 12px;
+  padding: 10px 12px;
   border-top: 1px solid var(--border);
   display: flex;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .chat-input input {
@@ -319,56 +353,68 @@ a {
   padding: 8px 12px;
   color: var(--text);
   font-size: 14px;
+  min-width: 0;
+}
+
+.chat-input input:focus {
+  border-color: rgba(56,189,248,0.35);
 }
 
 .chat-input button {
-  width: 38px;
-  height: 38px;
+  width: 36px;
+  height: 36px;
   background: var(--blue);
-  color: white;
+  color: #0A0F1E;
   border-radius: var(--radius-sm);
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
+  transition: opacity 0.2s;
+}
+
+.chat-input button:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 
 .chat-error,
 .group-error {
   color: var(--red);
-  font-size: 12px;
+  font-size: 11px;
   line-height: 1.35;
 }
 
 .chat-error {
-  padding: 0 12px 12px;
+  padding: 0 12px 10px;
 }
 
-
-/* Group System Styles */
+/* ─── Glass Panel (GroupSystem / RoomManager) ────────────────────── */
 .glass-panel {
-  background: rgba(19, 28, 46, 0.75);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background: rgba(13, 20, 38, 0.88);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 16px;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+  padding: 14px;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.45);
 }
 
 .panel-header {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-bottom: 16px;
+  margin-bottom: 14px;
   border-bottom: 1px solid var(--border);
   padding-bottom: 10px;
 }
 
 .panel-header h3 {
   font-family: var(--font-display);
-  font-size: 16px;
+  font-size: 15px;
   letter-spacing: 0.1em;
   color: var(--text-muted);
+  flex: 1;
 }
 
 .icon-blue { color: var(--blue); }
@@ -377,23 +423,28 @@ a {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 16px;
-  font-size: 18px;
+  margin-bottom: 14px;
+  font-size: 16px;
 }
 
 .leave-btn {
   background: transparent;
   color: var(--text-dim);
   transition: color 0.2s;
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .leave-btn:hover { color: var(--red); }
 
 .member-list .label {
-  font-size: 11px;
+  font-size: 10px;
   color: var(--text-muted);
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
   margin-bottom: 8px;
 }
 
@@ -401,92 +452,96 @@ a {
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
+  max-height: 100px;
+  overflow-y: auto;
 }
 
 .member-list li {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 14px;
+  font-size: 13px;
 }
 
 .member-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
+  flex-shrink: 0;
 }
 
 .group-create {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
-.group-create input {
+.group-create input,
+.invite-member input {
   background: var(--surface2);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 10px;
+  padding: 9px 12px;
   color: var(--text);
+  font-size: 14px;
+  width: 100%;
+}
+
+.group-create input:focus,
+.invite-member input:focus {
+  border-color: rgba(56,189,248,0.35);
+}
+
+.group-create input::placeholder,
+.invite-member input::placeholder {
+  color: var(--text-dim);
 }
 
 .group-create button {
   background: var(--surface3);
   color: var(--text);
-  padding: 10px;
+  padding: 9px;
   border-radius: var(--radius-sm);
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  font-size: 14px;
+  gap: 7px;
+  font-size: 13px;
   transition: all 0.2s;
 }
 
 .group-create button:hover:not(:disabled) {
   background: var(--blue);
-  color: white;
+  color: #0A0F1E;
 }
 
 .group-loading {
   display: flex;
   justify-content: center;
   padding: 20px;
+  color: var(--text-dim);
 }
 
 .invite-member {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   margin-top: 12px;
   padding-top: 12px;
   border-top: 1px solid var(--border);
 }
 
-.invite-member input {
-  background: var(--surface2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 10px;
-  color: var(--text);
-  font-size: 14px;
-}
-
-.invite-member input::placeholder {
-  color: var(--text-dim);
-}
-
 .invite-member button {
   background: var(--surface3);
   color: var(--text);
-  padding: 10px;
+  padding: 9px;
   border-radius: var(--radius-sm);
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  font-size: 14px;
+  gap: 7px;
+  font-size: 13px;
   transition: all 0.2s;
 }
 
@@ -496,44 +551,44 @@ a {
 }
 
 .invite-member button:disabled {
-  opacity: 0.5;
+  opacity: 0.4;
   cursor: not-allowed;
 }
 
 .invite-member .group-error {
-  margin-top: 4px;
+  margin-top: 2px;
 }
 
 .spin { animation: spin 1s linear infinite; }
 
-/* Room Manager Styles */
+/* ─── Room Manager ───────────────────────────────────────────────── */
 .room-manager {
-  margin-top: 16px;
+  margin-top: 10px;
 }
 
 .add-room-btn {
-  background: rgba(56, 189, 248, 0.1);
+  background: rgba(56,189,248,0.1);
   color: var(--blue);
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
-  border: none;
   display: flex;
   align-items: center;
   justify-content: center;
   transition: all 0.2s;
+  flex-shrink: 0;
 }
 
 .add-room-btn:hover {
   background: var(--blue);
-  color: white;
+  color: #0A0F1E;
 }
 
 .room-create {
-  margin-bottom: 16px;
+  margin-bottom: 12px;
   display: flex;
   gap: 8px;
-  animation: slideDown 0.3s ease-out;
+  animation: slideDown 0.25s ease-out;
 }
 
 .room-create input {
@@ -541,50 +596,57 @@ a {
   background: var(--surface2);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 8px 12px;
+  padding: 8px 10px;
   color: var(--text);
-  font-size: 14px;
+  font-size: 13px;
+  min-width: 0;
+}
+
+.room-create input:focus {
+  border-color: rgba(56,189,248,0.35);
 }
 
 .room-create button {
   background: var(--blue);
-  color: white;
-  padding: 8px 16px;
+  color: #0A0F1E;
+  padding: 8px 12px;
   border-radius: var(--radius-sm);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .room-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  max-height: 200px;
+  gap: 6px;
+  max-height: 180px;
   overflow-y: auto;
-  padding-right: 4px;
+  padding-right: 2px;
 }
 
 .room-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 12px;
-  background: rgba(255, 255, 255, 0.03);
+  padding: 9px 11px;
+  background: rgba(255,255,255,0.03);
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: all 0.2s;
+  transition: all 0.18s;
+  gap: 8px;
 }
 
 .room-item:hover {
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(255,255,255,0.06);
   border-color: var(--border);
 }
 
 .room-item.active {
-  background: rgba(56, 189, 248, 0.08);
-  border-color: var(--blue-dark);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+  background: rgba(56,189,248,0.08);
+  border-color: rgba(56,189,248,0.35);
 }
 
 .room-item.active .room-name {
@@ -594,51 +656,85 @@ a {
 .room-info {
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .room-name {
-  font-size: 14px;
-  font-weight: 500;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .room-meta {
   font-size: 10px;
   color: var(--text-dim);
   text-transform: uppercase;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.03em;
+  margin-top: 1px;
 }
-
 
 .centered {
-  margin: 20px auto;
+  margin: 16px auto;
+  display: block;
 }
 
-/* Social Panel Integration */
+/* ─── Social Side Panel ──────────────────────────────────────────── */
 .social-panel {
   position: absolute;
   top: 12px;
-  left: -330px; /* Hidden by default */
-  width: 320px;
-  max-width: calc(100vw - 24px);
+  left: -340px;
+  width: min(300px, calc(100vw - 24px));
+  max-height: calc(100% - 24px);
   z-index: 1000;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+  gap: 10px;
+  transition: transform 0.38s cubic-bezier(0.16, 1, 0.3, 1);
   pointer-events: none;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 2px;
 }
 
 .social-panel.open {
-  transform: translateX(342px);
+  transform: translateX(352px);
   pointer-events: all;
 }
 
-@media (max-width: 485px) {
+/* On small screens: full-width overlay from top */
+@media (max-width: 500px) {
   .social-panel {
-    top: 60px;
-    left: -100vw;
+    top: 0;
+    left: 0;
+    width: 100%;
+    max-height: calc(100% - 0px);
+    transform: translateY(-110%);
+    transition: transform 0.38s cubic-bezier(0.16, 1, 0.3, 1);
+    border-radius: 0 0 var(--radius) var(--radius);
+    padding: 12px 12px 16px;
+    background: rgba(10,15,30,0.97);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border-bottom: 1px solid var(--border);
   }
   .social-panel.open {
-    transform: translateX(calc(100vw + 12px));
+    transform: translateY(0);
+  }
+  .glass-panel {
+    box-shadow: none;
+    border-left: none;
+    border-right: none;
+  }
+}
+
+/* ─── Responsive header icon buttons ─────────────────────────────── */
+@media (max-width: 380px) {
+  /* Tighten header buttons on very small phones */
+  .hdr-btn {
+    width: 34px !important;
+    height: 34px !important;
+    border-radius: 8px !important;
   }
 }
