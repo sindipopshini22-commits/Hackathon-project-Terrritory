@@ -35,11 +35,16 @@ function fromTurfFeature(feature) {
  */
 function shouldUseLocalAuth(error) {
   const message = (error?.message || '').toLowerCase()
+  const code = String(error?.code || '')
   return (
     error instanceof TypeError ||
-    error instanceof NetworkError ||
     !error?.code ||
-    error.code === 'PGRST205' ||
+    code === 'PGRST205' ||
+    code === '42501' ||  // permission denied
+    code === '42000' ||  // insufficient privilege
+    code === '23503' ||  // foreign key violation (user not in DB)
+    message.includes('permission denied') ||
+    message.includes('row-level security') ||
     message.includes('failed to fetch') ||
     message.includes('networkerror') ||
     message.includes('load failed') ||
@@ -270,13 +275,45 @@ export async function saveZone({ userId, roomId, points, color }) {
   if (!piecesToInsert.length) throw new Error('Zona ka të dhëna të pavlefshme.')
 
   let firstZone = null
+  let insertError = null
+
   for (const pts of piecesToInsert) {
     const { data, error } = await supabase
-      .from('zones').insert({ user_id: userId, room_id: roomId, points_json: pts, color }).select().single()
-    if (!error && !firstZone) firstZone = data
+      .from('zones')
+      .insert({ user_id: userId, room_id: roomId, points_json: pts, color })
+      .select()
+      .single()
+
+    if (error) {
+      insertError = error
+      // Permission / RLS / FK error → fall back to local storage gracefully
+      if (shouldUseLocalAuth(error)) {
+        const localUser = getLocalUsers().find((u) => u.id === userId)
+        const zone = {
+          id: createLocalId(),
+          user_id: userId,
+          room_id: roomId || null,
+          points_json: hullPoints,
+          color,
+          created_at: new Date().toISOString(),
+          username: localUser?.username || '',
+          gender: localUser?.gender || 'male',
+        }
+        saveLocalZones(roomId, [zone, ...getLocalZones(roomId)])
+        return { zone, takenCount: 0 }
+      }
+      break // non-recoverable error — stop inserting and throw below
+    }
+
+    if (!firstZone) firstZone = data
   }
 
-  if (!firstZone) throw new Error('Gabim gjatë ruajtjes. Kontrollo lidhjen me Supabase.')
+  if (!firstZone) {
+    // Surface the real Supabase error message to the user
+    const detail = insertError?.message || insertError?.code || 'Kontrollo Supabase policies dhe lidhjen.'
+    throw new Error(detail)
+  }
+
   return { zone: firstZone, takenCount }
 }
 
