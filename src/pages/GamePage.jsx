@@ -13,7 +13,6 @@ import {
   calculateDistance,
   getMovementType,
   shouldAddPoint,
-  isLoopClosed,
   canCreateZone,
   formatDistance,
   formatElapsed,
@@ -176,8 +175,8 @@ export default function GamePage() {
       })
       const dist = calculateTotalDistance(newPoints)
       setTotalDistance(dist)
-      if (newPoints.length >= 5) {
-        const { canCreate } = canCreateZone({ points: newPoints, elapsedMs, totalDistanceM: dist, currentPoint: rawPoint, speedKmH: speed })
+      if (newPoints.length >= 10) {
+        const { canCreate } = canCreateZone({ points: newPoints, elapsedMs, totalDistanceM: dist, speedKmH: speed })
         setZoneReady(canCreate)
       }
       return newPoints
@@ -544,15 +543,15 @@ const sc = {
 }
 
 function ZoneProgress({ points, elapsed, totalDist, distToStart }) {
-  const loopDone = distToStart !== null && distToStart <= 40
+  const loopDone = distToStart !== null && distToStart <= 25
   const conditions = [
-    { done: points.length >= 5, val: `${points.length}/5`, label: 'pika' },
-    { done: elapsed >= 30000, val: `${Math.floor(elapsed / 1000)}s/30s`, label: 'kohë' },
-    { done: totalDist >= 50, val: `${totalDist.toFixed(0)}m/50m`, label: 'dist' },
+    { done: points.length >= 10, val: `${points.length}/10`, label: 'pika' },
+    { done: elapsed >= 60000, val: `${Math.floor(elapsed / 1000)}s/60s`, label: 'kohë' },
+    { done: totalDist >= 100, val: `${totalDist.toFixed(0)}m/100m`, label: 'dist' },
     {
       done: loopDone,
       val: distToStart !== null ? `${distToStart.toFixed(0)}m` : '—',
-      label: '↩ fillim',
+      label: '↩ <25m',
     },
   ]
   return (

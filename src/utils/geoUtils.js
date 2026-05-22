@@ -91,27 +91,30 @@ export function isLoopClosed(currentPoint, startPoint, thresholdM = 40) {
 /**
  * Can we create a zone?
  * Requirements:
- * - tracking active (handled by caller)
  * - >= 10 GPS points
  * - >= 60s elapsed
  * - >= 100m total distance
- * - loop is closed (<25m from start)
- * - speed is valid (<= 25 km/h)
+ * - loop closed: last accepted point within 25m of start
+ * - current speed <= 25 km/h
  */
 export function canCreateZone({
   points,
   elapsedMs,
   totalDistanceM,
-  currentPoint,
   speedKmH,
 }) {
   const reasons = []
 
-  if (points.length < 5) reasons.push(`Nevojiten min 5 pika GPS (tani: ${points.length})`)
-  if (elapsedMs < 30000) reasons.push(`Nevojiten min 30 sekonda (tani: ${Math.floor(elapsedMs / 1000)}s)`)
-  if (totalDistanceM < 50) reasons.push(`Nevojiten min 50m (tani: ${totalDistanceM.toFixed(0)}m)`)
-  if (!isLoopClosed(currentPoint, points[0])) reasons.push('Kthehu afër pikës fillestare (<40m)')
-  if (speedKmH !== null && speedKmH > 50) reasons.push('Shpejtësia shumë e lartë')
+  // Use the last accepted track point (not raw GPS) to check loop closure
+  const startPoint = points[0]
+  const lastPoint = points[points.length - 1]
+  const distToStart = startPoint && lastPoint ? calculateDistance(startPoint, lastPoint) : Infinity
+
+  if (points.length < 10) reasons.push(`Nevojiten min 10 pika GPS (tani: ${points.length})`)
+  if (elapsedMs < 60000) reasons.push(`Nevojiten min 60s (tani: ${Math.floor(elapsedMs / 1000)}s)`)
+  if (totalDistanceM < 100) reasons.push(`Nevojiten min 100m (tani: ${totalDistanceM.toFixed(0)}m)`)
+  if (distToStart > 25) reasons.push(`Kthehu pranë fillimit (<25m, tani: ${distToStart.toFixed(0)}m)`)
+  if (speedKmH !== null && speedKmH > 25) reasons.push('Shpejtësia shumë e lartë (>25 km/h)')
 
   return {
     canCreate: reasons.length === 0,
