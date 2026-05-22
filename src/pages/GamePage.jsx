@@ -36,6 +36,7 @@ export default function GamePage() {
   const timerRef = useRef(null)
   const lastPointRef = useRef(null)
   const channelRef = useRef(null)
+  const trackingRef = useRef(false) // mutable flag readable inside useCallback
 
   const [tracking, setTracking] = useState(false)
   const [gpsStatus, setGpsStatus] = useState('idle')
@@ -111,6 +112,7 @@ export default function GamePage() {
   }
 
   function startTracking() {
+    trackingRef.current = true
     setTrackPoints([])
     setTotalDistance(0)
     setElapsed(0)
@@ -135,6 +137,7 @@ export default function GamePage() {
   }
 
   function stopTracking() {
+    trackingRef.current = false   // stop processing GPS events immediately
     stopGPSRef.current?.()
     stopGPSRef.current = null
     clearInterval(timerRef.current)
@@ -145,6 +148,7 @@ export default function GamePage() {
   }
 
   const handleGPSPoint = useCallback((rawPoint) => {
+    if (!trackingRef.current) return  // ignore buffered/late GPS events after stop
     setTrackPoints((prev) => {
       const lastPoint = lastPointRef.current
       const elapsedMs = Date.now() - (startTimeRef.current || Date.now())
