@@ -234,6 +234,20 @@ a {
     border-radius: 18px 18px 0 0;
     animation: slideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1);
   }
+  /* Drag handle above header + extra padding so close button is reachable */
+  .chat-window::before {
+    content: '';
+    display: block;
+    width: 36px;
+    height: 4px;
+    background: rgba(255, 255, 255, 0.15);
+    border-radius: 2px;
+    margin: 12px auto 0;
+    flex-shrink: 0;
+  }
+  .chat-header {
+    padding-top: 16px;
+  }
 }
 
 .chat-header {
