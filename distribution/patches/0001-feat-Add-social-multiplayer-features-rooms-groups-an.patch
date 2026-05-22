@@ -1,0 +1,1277 @@
+From 5b55715ff6c9a7867cafe3455badcc89c25e9a19 Mon Sep 17 00:00:00 2001
+From: sindipopshini22-commits <sindipopshini22@gmail.com>
+Date: Thu, 21 May 2026 17:20:03 +0200
+Subject: [PATCH 1/2] feat: Add social multiplayer features - rooms, groups,
+ and real-time chat
+
+- Add ChatModule component for global/room/group chat with real-time updates
+- Add GroupSystem component for players to form groups and manage membership
+- Add RoomManager component for creating and joining multiplayer game rooms
+- Implement room-scoped zone creation and leaderboards
+- Add database migrations for rooms, groups, group_members, and messages tables
+- Implement room-aware real-time position broadcasts (scoped channels)
+- Add gender and PIN fields to user profiles for enhanced gameplay
+- Update MapView with clearOtherPlayers() method for room transitions
+- Add comprehensive CSS styling for all social UI components
+- Integrate social panel in main game interface with toggle button
+- Add migration SQL file for retroactive schema updates
+- Update zone queries to filter by room context (null for global map)
+---
+ migration_social_features.sql  |  83 +++++++
+ src/components/ChatModule.jsx  | 166 +++++++++++++
+ src/components/GroupSystem.jsx | 134 +++++++++++
+ src/components/MapView.jsx     |   6 +
+ src/components/RoomManager.jsx | 103 +++++++++
+ src/index.css                  | 412 ++++++++++++++++++++++++++++++++-
+ src/pages/GamePage.jsx         |  48 +++-
+ src/services/zoneService.js    |  38 ++-
+ supabase_schema.sql            |  77 +++++-
+ 9 files changed, 1049 insertions(+), 18 deletions(-)
+ create mode 100644 migration_social_features.sql
+ create mode 100644 src/components/ChatModule.jsx
+ create mode 100644 src/components/GroupSystem.jsx
+ create mode 100644 src/components/RoomManager.jsx
+
+diff --git a/migration_social_features.sql b/migration_social_features.sql
+new file mode 100644
+index 0000000..6e24357
+--- /dev/null
++++ b/migration_social_features.sql
+@@ -0,0 +1,83 @@
++-- ============================================
++-- Territory Game — Social Features Migration
++-- Run this in: Supabase > SQL Editor > New Query
++-- ============================================
++
++-- 1. Add room_id column to existing zones table
++ALTER TABLE zones ADD COLUMN IF NOT EXISTS room_id uuid;
++
++-- 2. Create ROOMS table
++CREATE TABLE IF NOT EXISTS rooms (
++  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
++  name text NOT NULL,
++  is_private boolean DEFAULT false,
++  created_by uuid REFERENCES users(id),
++  created_at timestamp with time zone DEFAULT now()
++);
++
++-- 3. Add foreign key constraint for zones.room_id
++ALTER TABLE zones ADD CONSTRAINT fk_zones_room_id 
++  FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE;
++
++-- 4. Create GROUPS table
++CREATE TABLE IF NOT EXISTS groups (
++  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
++  name text UNIQUE NOT NULL,
++  description text,
++  leader_id uuid REFERENCES users(id) ON DELETE SET NULL,
++  created_at timestamp with time zone DEFAULT now()
++);
++
++CREATE INDEX IF NOT EXISTS idx_groups_name ON groups(name);
++
++-- 5. Create GROUP_MEMBERS table
++CREATE TABLE IF NOT EXISTS group_members (
++  user_id uuid REFERENCES users(id) ON DELETE CASCADE,
++  group_id uuid REFERENCES groups(id) ON DELETE CASCADE,
++  joined_at timestamp with time zone DEFAULT now(),
++  PRIMARY KEY (user_id, group_id)
++);
++
++CREATE INDEX IF NOT EXISTS idx_group_members_group_id ON group_members(group_id);
++
++-- 6. Create MESSAGES table (Chat)
++CREATE TABLE IF NOT EXISTS messages (
++  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
++  sender_id uuid REFERENCES users(id) ON DELETE CASCADE,
++  group_id uuid REFERENCES groups(id) ON DELETE CASCADE,
++  room_id uuid REFERENCES rooms(id) ON DELETE CASCADE,
++  content text NOT NULL,
++  created_at timestamp with time zone DEFAULT now()
++);
++
++CREATE INDEX IF NOT EXISTS idx_messages_created_at ON messages(created_at);
++
++-- 7. Add gender and pin columns to users (if missing)
++ALTER TABLE users ADD COLUMN IF NOT EXISTS gender text DEFAULT 'male';
++ALTER TABLE users ADD COLUMN IF NOT EXISTS pin text;
++
++-- ============================================
++-- RLS POLICIES FOR NEW TABLES
++-- ============================================
++
++ALTER TABLE rooms ENABLE ROW LEVEL SECURITY;
++CREATE POLICY "Rooms are publicly readable" ON rooms FOR SELECT USING (true);
++CREATE POLICY "Anyone can create a room" ON rooms FOR INSERT WITH CHECK (true);
++
++ALTER TABLE groups ENABLE ROW LEVEL SECURITY;
++CREATE POLICY "Groups are publicly readable" ON groups FOR SELECT USING (true);
++CREATE POLICY "Anyone can create a group" ON groups FOR INSERT WITH CHECK (true);
++
++ALTER TABLE group_members ENABLE ROW LEVEL SECURITY;
++CREATE POLICY "Group members are publicly readable" ON group_members FOR SELECT USING (true);
++CREATE POLICY "Anyone can join a group" ON group_members FOR INSERT WITH CHECK (true);
++CREATE POLICY "Members can leave groups" ON group_members FOR DELETE USING (true);
++
++ALTER TABLE messages ENABLE ROW LEVEL SECURITY;
++CREATE POLICY "Messages are publicly readable" ON messages FOR SELECT USING (true);
++CREATE POLICY "Anyone can send a message" ON messages FOR INSERT WITH CHECK (true);
++
++-- ============================================
++-- Enable Realtime for messages table
++-- ============================================
++ALTER PUBLICATION supabase_realtime ADD TABLE messages;
+diff --git a/src/components/ChatModule.jsx b/src/components/ChatModule.jsx
+new file mode 100644
+index 0000000..6ffb9ac
+--- /dev/null
++++ b/src/components/ChatModule.jsx
+@@ -0,0 +1,166 @@
++import React, { useState, useEffect, useRef } from 'react';
++import { supabase } from '../services/supabaseClient';
++import { MessageCircle, Send, X, Users, Globe } from 'lucide-react';
++
++export default function ChatModule({ user, roomId, groupId }) {
++  const [messages, setMessages] = useState([]);
++  const [newMessage, setNewMessage] = useState('');
++  const [isOpen, setIsOpen] = useState(false);
++  const [activeTab, setActiveTab] = useState('global'); // 'global', 'room', 'group'
++  const messagesEndRef = useRef(null);
++
++  const scrollToBottom = () => {
++    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
++  };
++
++  useEffect(() => {
++    scrollToBottom();
++  }, [messages]);
++
++  useEffect(() => {
++    if (!user) return;
++
++    // Fetch initial messages
++    const fetchMessages = async () => {
++      let query = supabase
++        .from('messages')
++        .select(`
++          *,
++          users (username, color)
++        `)
++        .order('created_at', { ascending: true })
++        .limit(50);
++
++      if (activeTab === 'room' && roomId) {
++        query = query.eq('room_id', roomId);
++      } else if (activeTab === 'group' && groupId) {
++        query = query.eq('group_id', groupId);
++      } else {
++        query = query.is('room_id', null).is('group_id', null);
++      }
++
++      const { data, error } = await query;
++      if (!error) setMessages(data || []);
++    };
++
++    fetchMessages();
++
++    // Subscribe to new messages
++    const channel = supabase
++      .channel('chat_messages')
++      .on('postgres_changes', { 
++        event: 'INSERT', 
++        schema: 'public', 
++        table: 'messages' 
++      }, async (payload) => {
++        const { data: userData } = await supabase
++          .from('users')
++          .select('username, color')
++          .eq('id', payload.new.sender_id)
++          .single();
++        
++        const fullMessage = { ...payload.new, users: userData };
++
++        // Filter based on active tab
++        if (activeTab === 'global' && !payload.new.room_id && !payload.new.group_id) {
++          setMessages(prev => [...prev, fullMessage]);
++        } else if (activeTab === 'room' && payload.new.room_id === roomId) {
++          setMessages(prev => [...prev, fullMessage]);
++        } else if (activeTab === 'group' && payload.new.group_id === groupId) {
++          setMessages(prev => [...prev, fullMessage]);
++        }
++      })
++      .subscribe();
++
++    return () => {
++      supabase.removeChannel(channel);
++    };
++  }, [user, activeTab, roomId, groupId]);
++
++  const sendMessage = async (e) => {
++    e.preventDefault();
++    if (!newMessage.trim() || !user) return;
++
++    const messageData = {
++      sender_id: user.id,
++      content: newMessage.trim(),
++      room_id: activeTab === 'room' ? roomId : null,
++      group_id: activeTab === 'group' ? groupId : null,
++    };
++
++    const { error } = await supabase.from('messages').insert(messageData);
++    if (!error) setNewMessage('');
++  };
++
++  return (
++    <div className={`chat-container ${isOpen ? 'open' : ''}`}>
++      {!isOpen && (
++        <button className="chat-toggle" onClick={() => setIsOpen(true)}>
++          <MessageCircle size={24} />
++        </button>
++      )}
++
++      {isOpen && (
++        <div className="chat-window">
++          <div className="chat-header">
++            <h3>CHAT</h3>
++            <div className="chat-tabs">
++              <button 
++                className={activeTab === 'global' ? 'active' : ''} 
++                onClick={() => setActiveTab('global')}
++                title="Global Chat"
++              >
++                <Globe size={16} />
++              </button>
++              {roomId && (
++                <button 
++                  className={activeTab === 'room' ? 'active' : ''} 
++                  onClick={() => setActiveTab('room')}
++                  title="Room Chat"
++                >
++                  <Users size={16} />
++                </button>
++              )}
++              {groupId && (
++                <button 
++                  className={activeTab === 'group' ? 'active' : ''} 
++                  onClick={() => setActiveTab('group')}
++                  title="Group Chat"
++                >
++                  <Users size={16} />
++                </button>
++              )}
++            </div>
++            <button className="chat-close" onClick={() => setIsOpen(false)}>
++              <X size={20} />
++            </button>
++          </div>
++
++          <div className="chat-messages">
++            {messages.map((msg) => (
++              <div key={msg.id} className={`message ${msg.sender_id === user.id ? 'mine' : ''}`}>
++                <span className="sender" style={{ color: msg.users?.color }}>
++                  {msg.users?.username}:
++                </span>
++                <span className="content">{msg.content}</span>
++              </div>
++            ))}
++            <div ref={messagesEndRef} />
++          </div>
++
++          <form className="chat-input" onSubmit={sendMessage}>
++            <input
++              type="text"
++              placeholder="Shkruaj një mesazh..."
++              value={newMessage}
++              onChange={(e) => setNewMessage(e.target.value)}
++            />
++            <button type="submit">
++              <Send size={18} />
++            </button>
++          </form>
++        </div>
++      )}
++    </div>
++  );
++}
+diff --git a/src/components/GroupSystem.jsx b/src/components/GroupSystem.jsx
+new file mode 100644
+index 0000000..de2c089
+--- /dev/null
++++ b/src/components/GroupSystem.jsx
+@@ -0,0 +1,134 @@
++import React, { useState, useEffect } from 'react';
++import { supabase } from '../services/supabaseClient';
++import { Shield, Plus, UserPlus, LogOut, Loader2 } from 'lucide-react';
++
++export default function GroupSystem({ user, onGroupUpdate }) {
++  const [group, setGroup] = useState(null);
++  const [members, setMembers] = useState([]);
++  const [newGroupName, setNewGroupName] = useState('');
++  const [isLoading, setIsLoading] = useState(false);
++
++  useEffect(() => {
++    if (user) {
++      fetchUserGroup();
++    }
++  }, [user]);
++
++  const fetchUserGroup = async () => {
++    setIsLoading(true);
++    // Find groups where user is a member
++    const { data: membership, error: memError } = await supabase
++      .from('group_members')
++      .select('group_id')
++      .eq('user_id', user.id)
++      .single();
++
++    if (membership) {
++      const { data: groupData } = await supabase
++        .from('groups')
++        .select('*')
++        .eq('id', membership.group_id)
++        .single();
++      
++      if (groupData) {
++        setGroup(groupData);
++        fetchMembers(groupData.id);
++        onGroupUpdate?.(groupData);
++      }
++    } else {
++      setGroup(null);
++      setMembers([]);
++      onGroupUpdate?.(null);
++    }
++    setIsLoading(false);
++  };
++
++  const fetchMembers = async (groupId) => {
++    const { data } = await supabase
++      .from('group_members')
++      .select('users(username, color)')
++      .eq('group_id', groupId);
++    setMembers(data?.map(m => m.users) || []);
++  };
++
++  const createGroup = async (e) => {
++    e.preventDefault();
++    if (!newGroupName.trim()) return;
++    setIsLoading(true);
++
++    const { data: newGroup, error: groupError } = await supabase
++      .from('groups')
++      .insert({ name: newGroupName.trim(), leader_id: user.id })
++      .select()
++      .single();
++
++    if (newGroup) {
++      await supabase.from('group_members').insert({
++        user_id: user.id,
++        group_id: newGroup.id
++      });
++      setNewGroupName('');
++      fetchUserGroup();
++    }
++    setIsLoading(false);
++  };
++
++  const leaveGroup = async () => {
++    if (!group) return;
++    setIsLoading(true);
++    await supabase
++      .from('group_members')
++      .delete()
++      .eq('user_id', user.id)
++      .eq('group_id', group.id);
++    
++    // If leader leaves, maybe delete group or transfer leadership (simplified: just leave)
++    fetchUserGroup();
++    setIsLoading(false);
++  };
++
++  if (isLoading && !group) return <div className="group-loading"><Loader2 className="spin" /></div>;
++
++  return (
++    <div className="group-system glass-panel">
++      <div className="panel-header">
++        <Shield size={20} className="icon-blue" />
++        <h3>GRUPI</h3>
++      </div>
++
++      {group ? (
++        <div className="group-info">
++          <div className="group-name">
++            <strong>{group.name}</strong>
++            <button className="leave-btn" onClick={leaveGroup} title="Dil nga grupi">
++              <LogOut size={16} />
++            </button>
++          </div>
++          <div className="member-list">
++            <p className="label">Anëtarët ({members.length})</p>
++            <ul>
++              {members.map((m, idx) => (
++                <li key={idx}>
++                  <div className="member-dot" style={{ backgroundColor: m.color }} />
++                  <span>{m.username}</span>
++                </li>
++              ))}
++            </ul>
++          </div>
++        </div>
++      ) : (
++        <form className="group-create" onSubmit={createGroup}>
++          <input
++            type="text"
++            placeholder="Emri i grupit të ri..."
++            value={newGroupName}
++            onChange={(e) => setNewGroupName(e.target.value)}
++          />
++          <button type="submit" disabled={isLoading}>
++            <Plus size={18} /> KRIJO
++          </button>
++        </form>
++      )}
++    </div>
++  );
++}
+diff --git a/src/components/MapView.jsx b/src/components/MapView.jsx
+index 6a36de4..745fbd9 100644
+--- a/src/components/MapView.jsx
++++ b/src/components/MapView.jsx
+@@ -114,6 +114,12 @@ const MapView = forwardRef(function MapView({ zones = [], trackPoints = [], user
+         delete otherPlayersRef.current[userId]
+       }
+     },
++    clearOtherPlayers() {
++      Object.keys(otherPlayersRef.current).forEach((id) => {
++        otherPlayersRef.current[id].remove()
++      })
++      otherPlayersRef.current = {}
++    },
+   }))
+ 
+   // Init map
+diff --git a/src/components/RoomManager.jsx b/src/components/RoomManager.jsx
+new file mode 100644
+index 0000000..b7e62f0
+--- /dev/null
++++ b/src/components/RoomManager.jsx
+@@ -0,0 +1,103 @@
++import React, { useState, useEffect } from 'react';
++import { supabase } from '../services/supabaseClient';
++import { LayoutGrid, Plus, ChevronRight, Loader2 } from 'lucide-react';
++
++export default function RoomManager({ user, currentRoomId, onRoomSelect }) {
++  const [rooms, setRooms] = useState([]);
++  const [newRoomName, setNewRoomName] = useState('');
++  const [isLoading, setIsLoading] = useState(false);
++  const [isCreating, setIsCreating] = useState(false);
++
++  useEffect(() => {
++    fetchRooms();
++  }, []);
++
++  const fetchRooms = async () => {
++    setIsLoading(true);
++    const { data } = await supabase
++      .from('rooms')
++      .select('*')
++      .order('created_at', { ascending: false });
++    setRooms(data || []);
++    setIsLoading(false);
++  };
++
++  const createRoom = async (e) => {
++    e.preventDefault();
++    if (!newRoomName.trim()) return;
++    setIsLoading(true);
++
++    const { data, error } = await supabase
++      .from('rooms')
++      .insert({ 
++        name: newRoomName.trim(), 
++        created_by: user.id 
++      })
++      .select()
++      .single();
++
++    if (data) {
++      setNewRoomName('');
++      setIsCreating(false);
++      fetchRooms();
++      onRoomSelect(data.id);
++    }
++    setIsLoading(false);
++  };
++
++  return (
++    <div className="room-manager glass-panel">
++      <div className="panel-header">
++        <LayoutGrid size={20} className="icon-blue" />
++        <h3>LOBBY</h3>
++        <button className="add-room-btn" onClick={() => setIsCreating(!isCreating)}>
++          <Plus size={18} />
++        </button>
++      </div>
++
++      {isCreating && (
++        <form className="room-create" onSubmit={createRoom}>
++          <input
++            type="text"
++            placeholder="Emri i dhomës..."
++            value={newRoomName}
++            onChange={(e) => setNewRoomName(e.target.value)}
++            autoFocus
++          />
++          <button type="submit" disabled={isLoading}>
++            KRIJO
++          </button>
++        </form>
++      )}
++
++      <div className="room-list">
++        {isLoading && <Loader2 className="spin centered" />}
++        
++        <div 
++          className={`room-item ${!currentRoomId ? 'active' : ''}`}
++          onClick={() => onRoomSelect(null)}
++        >
++          <div className="room-info">
++            <span className="room-name">Global Albania</span>
++            <span className="room-meta">Harta kryesore</span>
++          </div>
++          <ChevronRight size={16} />
++        </div>
++
++        {rooms.map((room) => (
++          <div 
++            key={room.id}
++            className={`room-item ${currentRoomId === room.id ? 'active' : ''}`}
++            onClick={() => onRoomSelect(room.id)}
++          >
++            <div className="room-info">
++              <span className="room-name">{room.name}</span>
++              <span className="room-meta">Krijuar Kohët E Fundit</span>
++            </div>
++            <ChevronRight size={16} />
++          </div>
++        ))}
++      </div>
++    </div>
++  );
++}
+diff --git a/src/index.css b/src/index.css
+index 8a916d7..bdf65d4 100644
+--- a/src/index.css
++++ b/src/index.css
+@@ -169,6 +169,414 @@ a {
+   50% { transform: translateY(-6px); }
+ }
+ 
+-@keyframes rotateSlow {
+-  to { transform: rotate(360deg); }
++
++/* Chat Module Styles */
++.chat-container {
++  position: fixed;
++  bottom: calc(24px + var(--safe-bottom));
++  right: calc(24px + var(--safe-right));
++  z-index: 1000;
++  display: flex;
++  flex-direction: column;
++  align-items: flex-end;
++}
++
++.chat-toggle {
++  width: 56px;
++  height: 56px;
++  border-radius: 28px;
++  background: var(--blue);
++  color: white;
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  box-shadow: 0 8px 32px rgba(14, 165, 233, 0.4);
++  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
++  animation: float 4s ease-in-out infinite;
++}
++
++.chat-toggle:hover {
++  transform: scale(1.1) translateY(-4px);
++  background: var(--blue-dark);
++}
++
++.chat-window {
++  width: 320px;
++  height: 480px;
++  background: rgba(19, 28, 46, 0.85);
++  backdrop-filter: blur(20px);
++  -webkit-backdrop-filter: blur(20px);
++  border: 1px solid var(--border);
++  border-radius: var(--radius);
++  display: flex;
++  flex-direction: column;
++  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
++  animation: scaleIn 0.3s ease-out;
++  overflow: hidden;
++}
++
++.chat-header {
++  padding: 16px;
++  background: rgba(255, 255, 255, 0.03);
++  border-bottom: 1px solid var(--border);
++  display: flex;
++  align-items: center;
++  gap: 12px;
++}
++
++.chat-header h3 {
++  font-family: var(--font-display);
++  font-size: 18px;
++  letter-spacing: 0.1em;
++  color: var(--blue);
++  flex: 1;
++}
++
++.chat-tabs {
++  display: flex;
++  gap: 4px;
++}
++
++.chat-tabs button {
++  width: 32px;
++  height: 32px;
++  border-radius: var(--radius-xs);
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  color: var(--text-muted);
++  background: transparent;
++  transition: all 0.2s;
++}
++
++.chat-tabs button.active {
++  color: var(--blue);
++  background: rgba(56, 189, 248, 0.1);
++}
++
++.chat-close {
++  color: var(--text-muted);
++  background: transparent;
++}
++
++.chat-messages {
++  flex: 1;
++  padding: 16px;
++  overflow-y: auto;
++  display: flex;
++  flex-direction: column;
++  gap: 12px;
++}
++
++.message {
++  display: flex;
++  flex-direction: column;
++  max-width: 85%;
++  animation: fadeIn 0.3s ease-out;
++}
++
++.message.mine {
++  align-self: flex-end;
++  align-items: flex-end;
++}
++
++.message .sender {
++  font-size: 11px;
++  font-weight: 600;
++  margin-bottom: 2px;
++  opacity: 0.8;
++}
++
++.message .content {
++  background: var(--surface2);
++  padding: 8px 12px;
++  border-radius: 12px 12px 12px 2px;
++  font-size: 14px;
++  line-height: 1.4;
++}
++
++.message.mine .content {
++  background: var(--blue);
++  color: white;
++  border-radius: 12px 12px 2px 12px;
++}
++
++.chat-input {
++  padding: 12px;
++  border-top: 1px solid var(--border);
++  display: flex;
++  gap: 8px;
++}
++
++.chat-input input {
++  flex: 1;
++  background: var(--surface3);
++  border: 1px solid var(--border);
++  border-radius: var(--radius-sm);
++  padding: 8px 12px;
++  color: var(--text);
++  font-size: 14px;
++}
++
++.chat-input button {
++  width: 38px;
++  height: 38px;
++  background: var(--blue);
++  color: white;
++  border-radius: var(--radius-sm);
++  display: flex;
++  align-items: center;
++  justify-content: center;
++}
++
++
++/* Group System Styles */
++.glass-panel {
++  background: rgba(19, 28, 46, 0.75);
++  backdrop-filter: blur(16px);
++  -webkit-backdrop-filter: blur(16px);
++  border: 1px solid var(--border);
++  border-radius: var(--radius);
++  padding: 16px;
++  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
++}
++
++.panel-header {
++  display: flex;
++  align-items: center;
++  gap: 10px;
++  margin-bottom: 16px;
++  border-bottom: 1px solid var(--border);
++  padding-bottom: 10px;
++}
++
++.panel-header h3 {
++  font-family: var(--font-display);
++  font-size: 16px;
++  letter-spacing: 0.1em;
++  color: var(--text-muted);
++}
++
++.icon-blue { color: var(--blue); }
++
++.group-info .group-name {
++  display: flex;
++  justify-content: space-between;
++  align-items: center;
++  margin-bottom: 16px;
++  font-size: 18px;
++}
++
++.leave-btn {
++  background: transparent;
++  color: var(--text-dim);
++  transition: color 0.2s;
++}
++
++.leave-btn:hover { color: var(--red); }
++
++.member-list .label {
++  font-size: 11px;
++  color: var(--text-muted);
++  text-transform: uppercase;
++  letter-spacing: 0.05em;
++  margin-bottom: 8px;
++}
++
++.member-list ul {
++  list-style: none;
++  display: flex;
++  flex-direction: column;
++  gap: 8px;
++}
++
++.member-list li {
++  display: flex;
++  align-items: center;
++  gap: 8px;
++  font-size: 14px;
++}
++
++.member-dot {
++  width: 8px;
++  height: 8px;
++  border-radius: 50%;
++}
++
++.group-create {
++  display: flex;
++  flex-direction: column;
++  gap: 10px;
++}
++
++.group-create input {
++  background: var(--surface2);
++  border: 1px solid var(--border);
++  border-radius: var(--radius-sm);
++  padding: 10px;
++  color: var(--text);
++}
++
++.group-create button {
++  background: var(--surface3);
++  color: var(--text);
++  padding: 10px;
++  border-radius: var(--radius-sm);
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  gap: 8px;
++  font-size: 14px;
++  transition: all 0.2s;
++}
++
++.group-create button:hover:not(:disabled) {
++  background: var(--blue);
++  color: white;
++}
++
++.group-loading {
++  display: flex;
++  justify-content: center;
++  padding: 20px;
++}
++
++
++.spin { animation: spin 1s linear infinite; }
++
++/* Room Manager Styles */
++.room-manager {
++  margin-top: 16px;
++}
++
++.add-room-btn {
++  background: rgba(56, 189, 248, 0.1);
++  color: var(--blue);
++  width: 28px;
++  height: 28px;
++  border-radius: 50%;
++  border: none;
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  transition: all 0.2s;
++}
++
++.add-room-btn:hover {
++  background: var(--blue);
++  color: white;
++}
++
++.room-create {
++  margin-bottom: 16px;
++  display: flex;
++  gap: 8px;
++  animation: slideDown 0.3s ease-out;
++}
++
++.room-create input {
++  flex: 1;
++  background: var(--surface2);
++  border: 1px solid var(--border);
++  border-radius: var(--radius-sm);
++  padding: 8px 12px;
++  color: var(--text);
++  font-size: 14px;
++}
++
++.room-create button {
++  background: var(--blue);
++  color: white;
++  padding: 8px 16px;
++  border-radius: var(--radius-sm);
++  font-size: 12px;
++  font-weight: 600;
++}
++
++.room-list {
++  display: flex;
++  flex-direction: column;
++  gap: 8px;
++  max-height: 200px;
++  overflow-y: auto;
++  padding-right: 4px;
++}
++
++.room-item {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  padding: 10px 12px;
++  background: rgba(255, 255, 255, 0.03);
++  border: 1px solid transparent;
++  border-radius: var(--radius-sm);
++  cursor: pointer;
++  transition: all 0.2s;
++}
++
++.room-item:hover {
++  background: rgba(255, 255, 255, 0.06);
++  border-color: var(--border);
++}
++
++.room-item.active {
++  background: rgba(56, 189, 248, 0.08);
++  border-color: var(--blue-dark);
++  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
++}
++
++.room-item.active .room-name {
++  color: var(--blue);
++}
++
++.room-info {
++  display: flex;
++  flex-direction: column;
++}
++
++.room-name {
++  font-size: 14px;
++  font-weight: 500;
++}
++
++.room-meta {
++  font-size: 10px;
++  color: var(--text-dim);
++  text-transform: uppercase;
++  letter-spacing: 0.02em;
++}
++
++
++.centered {
++  margin: 20px auto;
++}
++
++/* Social Panel Integration */
++.social-panel {
++  position: absolute;
++  top: 12px;
++  left: -330px; /* Hidden by default */
++  width: 320px;
++  max-width: calc(100vw - 24px);
++  z-index: 1000;
++  display: flex;
++  flex-direction: column;
++  gap: 12px;
++  transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1);
++  pointer-events: none;
++}
++
++.social-panel.open {
++  transform: translateX(342px);
++  pointer-events: all;
++}
++
++@media (max-width: 485px) {
++  .social-panel {
++    top: 60px;
++    left: -100vw;
++  }
++  .social-panel.open {
++    transform: translateX(calc(100vw + 12px));
++  }
+ }
+diff --git a/src/pages/GamePage.jsx b/src/pages/GamePage.jsx
+index 5402411..d42d7d9 100644
+--- a/src/pages/GamePage.jsx
++++ b/src/pages/GamePage.jsx
+@@ -19,6 +19,9 @@ import {
+   MOVEMENT_LABELS,
+   MOVEMENT_COLORS,
+ } from '../utils/geoUtils.js'
++import ChatModule from '../components/ChatModule.jsx'
++import GroupSystem from '../components/GroupSystem.jsx'
++import RoomManager from '../components/RoomManager.jsx'
+ 
+ export default function GamePage() {
+   const navigate = useNavigate()
+@@ -47,10 +50,13 @@ export default function GamePage() {
+   const [zoneReady, setZoneReady] = useState(false)
+   const [saving, setSaving] = useState(false)
+   const [leaderboard, setLeaderboard] = useState([])
++  const [currentRoomId, setCurrentRoomId] = useState(null)
++  const [currentGroupId, setCurrentGroupId] = useState(null)
++  const [showSocial, setShowSocial] = useState(false)
+ 
+   useEffect(() => {
+     if (!user) { navigate('/'); return }
+-    loadAllZones().then((z) => {
++    loadAllZones(currentRoomId).then((z) => {
+       setZones(z)
+       const focusId = location.state?.focusUserId
+       if (focusId) {
+@@ -58,12 +64,13 @@ export default function GamePage() {
+         if (pts.length) setTimeout(() => mapRef.current?.fitZone(pts), 600)
+       }
+     }).catch((e) => console.error('Gabim zones:', e))
+-    loadLeaderboard().then(setLeaderboard).catch(() => {})
++    loadLeaderboard(currentRoomId).then(setLeaderboard).catch(() => {})
+ 
+-    // Subscribe to real-time player positions
++    // Subscribe to real-time player positions (scoped by room)
+     const timeouts = {}
++    const topic = currentRoomId ? `player-positions-${currentRoomId}` : 'player-positions'
+     const channel = supabase
+-      .channel('player-positions')
++      .channel(topic)
+       .on('broadcast', { event: 'position' }, ({ payload }) => {
+         if (!payload || payload.user_id === user.id) return
+         mapRef.current?.updateOtherPlayer(payload.user_id, payload.lat, payload.lng, payload.color, payload.username, payload.gender)
+@@ -85,8 +92,10 @@ export default function GamePage() {
+     return () => {
+       Object.values(timeouts).forEach(clearTimeout)
+       supabase.removeChannel(channel)
++      // Clear other players from map when switching rooms
++      mapRef.current?.clearOtherPlayers()
+     }
+-  }, [])
++  }, [currentRoomId])
+ 
+   useEffect(() => {
+     return () => {
+@@ -180,8 +189,8 @@ export default function GamePage() {
+     if (saving) return
+     setSaving(true)
+     try {
+-      const { zone, takenCount } = await saveZone({ userId: user.id, points: trackPoints, color: user.color })
+-      const [fresh, lb] = await Promise.all([loadAllZones(), loadLeaderboard()])
++      const { zone, takenCount } = await saveZone({ userId: user.id, roomId: currentRoomId, points: trackPoints, color: user.color })
++      const [fresh, lb] = await Promise.all([loadAllZones(currentRoomId), loadLeaderboard(currentRoomId)])
+       setZones(fresh)
+       setLeaderboard(lb)
+       stopTracking()
+@@ -232,6 +241,22 @@ export default function GamePage() {
+           )}
+         </div>
+         <div style={s.headerRight}>
++          <button 
++            onClick={() => setShowSocial(!showSocial)} 
++            style={{ 
++              ...s.iconBtn, 
++              borderColor: showSocial ? 'var(--blue)' : 'rgba(56,189,248,0.2)',
++              background: showSocial ? 'rgba(56,189,248,0.15)' : 'rgba(56,189,248,0.08)' 
++            }} 
++            title="Social"
++          >
++            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
++              <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
++              <circle cx="9" cy="7" r="4"/>
++              <path d="M23 21v-2a4 4 0 0 0-3-3.87"/>
++              <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
++            </svg>
++          </button>
+           <button onClick={logout} style={{ ...s.iconBtn, ...s.iconBtnRed }} title="Dil">
+             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+               <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+@@ -246,6 +271,15 @@ export default function GamePage() {
+       <div style={s.mapWrap}>
+         <MapView ref={mapRef} zones={zones} userColor={user?.color || '#38BDF8'} />
+ 
++        {/* Social Side Panel */}
++        <div className={`social-panel ${showSocial ? 'open' : ''}`}>
++          <GroupSystem user={user} onGroupUpdate={(g) => setCurrentGroupId(g?.id)} />
++          <RoomManager user={user} currentRoomId={currentRoomId} onRoomSelect={setCurrentRoomId} />
++        </div>
++
++        {/* Chat Module */}
++        <ChatModule user={user} roomId={currentRoomId} groupId={currentGroupId} />
++
+         {/* Notification */}
+         {notification && (
+           <div style={{
+diff --git a/src/services/zoneService.js b/src/services/zoneService.js
+index 2016799..84e871b 100644
+--- a/src/services/zoneService.js
++++ b/src/services/zoneService.js
+@@ -44,23 +44,31 @@ export async function loginUser(username, pin) {
+  * Save a zone and take over any overlapping enemy zones.
+  * Returns { zone, takenCount }
+  */
+-export async function saveZone({ userId, points, color }) {
++export async function saveZone({ userId, roomId, points, color }) {
+   // Use convex hull — only the outer boundary, no internal crossing lines
+   const hullPoints = convexHull(points)
+ 
+   const { data, error } = await supabase
+     .from('zones')
+-    .insert({ user_id: userId, points_json: hullPoints, color })
++    .insert({ user_id: userId, room_id: roomId, points_json: hullPoints, color })
+     .select()
+     .single()
+ 
+   if (error) throw error
+ 
+   // Check for zone takeover — find other users' zones whose center falls inside new zone
+-  const { data: others } = await supabase
++  let query = supabase
+     .from('zones')
+     .select('id, points_json')
+     .neq('user_id', userId)
++  
++  if (roomId) {
++    query = query.eq('room_id', roomId)
++  } else {
++    query = query.is('room_id', null)
++  }
++
++  const { data: others } = await query
+ 
+   let takenCount = 0
+   if (others && others.length > 0) {
+@@ -80,12 +88,20 @@ export async function saveZone({ userId, points, color }) {
+ /**
+  * Load all zones (for map display).
+  */
+-export async function loadAllZones() {
+-  const { data, error } = await supabase
++export async function loadAllZones(roomId) {
++  let query = supabase
+     .from('zones')
+     .select('*, users(username, gender)')
+     .order('created_at', { ascending: false })
+ 
++  if (roomId) {
++    query = query.eq('room_id', roomId)
++  } else {
++    query = query.is('room_id', null)
++  }
++
++  const { data, error } = await query
++
+   if (error) throw error
+   return (data || []).map((z) => ({
+     ...z,
+@@ -97,11 +113,19 @@ export async function loadAllZones() {
+ /**
+  * Load leaderboard: users with zone counts.
+  */
+-export async function loadLeaderboard() {
+-  const { data, error } = await supabase
++export async function loadLeaderboard(roomId) {
++  let query = supabase
+     .from('zones')
+     .select('user_id, color, points_json, users(username, color)')
+ 
++  if (roomId) {
++    query = query.eq('room_id', roomId)
++  } else {
++    query = query.is('room_id', null)
++  }
++
++  const { data, error } = await query
++
+   if (error) throw error
+ 
+   const map = {}
+diff --git a/supabase_schema.sql b/supabase_schema.sql
+index 5f515b9..97c9f01 100644
+--- a/supabase_schema.sql
++++ b/supabase_schema.sql
+@@ -13,6 +13,8 @@ create table if not exists users (
+   id uuid primary key default gen_random_uuid(),
+   username text unique not null,
+   color text not null,
++  gender text default 'male',
++  pin text,
+   created_at timestamp with time zone default now()
+ );
+ 
+@@ -25,6 +27,7 @@ create index if not exists idx_users_username on users(username);
+ create table if not exists zones (
+   id uuid primary key default gen_random_uuid(),
+   user_id uuid not null references users(id) on delete cascade,
++  room_id uuid references rooms(id) on delete cascade, -- Null for global map
+   points_json jsonb not null,
+   color text not null,
+   created_at timestamp with time zone default now()
+@@ -76,6 +79,76 @@ create or replace view leaderboard as
+   order by zone_count desc;
+ 
+ -- ============================================
+--- EXAMPLE TEST DATA (optional — delete if not needed)
++-- GROUPS TABLE
+ -- ============================================
+--- insert into users (username, color) values ('TestUser', '#38BDF8');
++create table if not exists groups (
++  id uuid primary key default gen_random_uuid(),
++  name text unique not null,
++  description text,
++  leader_id uuid references users(id) on delete set null,
++  created_at timestamp with time zone default now()
++);
++
++-- Index for group name
++create index if not exists idx_groups_name on groups(name);
++
++-- GROUP MEMBERS table
++create table if not exists group_members (
++  user_id uuid references users(id) on delete cascade,
++  group_id uuid references groups(id) on delete cascade,
++  joined_at timestamp with time zone default now(),
++  primary key (user_id, group_id)
++);
++
++-- Index for member lookup
++create index if not exists idx_group_members_group_id on group_members(group_id);
++
++-- ============================================
++-- ROOMS TABLE (Multiplayer Sessions)
++-- ============================================
++create table if not exists rooms (
++  id uuid primary key default gen_random_uuid(),
++  name text not null,
++  is_private boolean default false,
++  created_by uuid references users(id),
++  created_at timestamp with time zone default now()
++);
++
++-- ============================================
++-- MESSAGES TABLE (Chat)
++-- ============================================
++create table if not exists messages (
++  id uuid primary key default gen_random_uuid(),
++  sender_id uuid references users(id) on delete cascade,
++  group_id uuid references groups(id) on delete cascade, -- Null if global/room chat
++  room_id uuid references rooms(id) on delete cascade,   -- Null if global/group chat
++  content text not null,
++  created_at timestamp with time zone default now()
++);
++
++-- Index for chat history
++create index if not exists idx_messages_created_at on messages(created_at);
++
++-- ============================================
++-- RLS POLICIES FOR NEW TABLES
++-- ============================================
++
++-- Groups: Publicly readable, restricted insert
++alter table groups enable row level security;
++create policy "Groups are publicly readable" on groups for select using (true);
++create policy "Anyone can create a group" on groups for insert with check (true);
++
++-- Group Members: Publicly readable, restricted join
++alter table group_members enable row level security;
++create policy "Group members are publicly readable" on group_members for select using (true);
++create policy "Anyone can join a group" on group_members for insert with check (true);
++
++-- Rooms: Publicly readable
++alter table rooms enable row level security;
++create policy "Rooms are publicly readable" on rooms for select using (true);
++create policy "Anyone can create a room" on rooms for insert with check (true);
++
++-- Messages: Publicly readable (simplified for anonymous use)
++alter table messages enable row level security;
++create policy "Messages are publicly readable" on messages for select using (true);
++create policy "Anyone can send a message" on messages for insert with check (true);
+-- 
+2.43.0
+

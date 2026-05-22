@@ -64,8 +64,8 @@ export default function GamePage() {
         const pts = z.filter((z) => z.user_id === focusId).flatMap((z) => z.points_json || [])
         if (pts.length) setTimeout(() => mapRef.current?.fitZone(pts), 600)
       }
-    }).catch((e) => console.error('Gabim zones:', e))
-    loadLeaderboard(currentRoomId).then(setLeaderboard).catch(() => {})
+    }).catch(() => setZones([]))
+    loadLeaderboard(currentRoomId).then(setLeaderboard).catch(() => setLeaderboard([]))
 
     // Subscribe to real-time player positions (scoped by room)
     const timeouts = {}
@@ -216,7 +216,7 @@ export default function GamePage() {
     setMigrating(true)
     try {
       const { migrated } = await migrateAllZones()
-      const [fresh, lb] = await Promise.all([loadAllZones(), loadLeaderboard()])
+      const [fresh, lb] = await Promise.all([loadAllZones(currentRoomId), loadLeaderboard(currentRoomId)])
       setZones(fresh)
       setLeaderboard(lb)
       showNotification(
